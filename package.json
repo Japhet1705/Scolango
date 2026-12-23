@@ -17,6 +17,7 @@
     "dev": "concurrently -n api,web -c green,cyan \"npm run dev -w @scolango/api\" \"npm run dev -w @scolango/web\"",
     "build": "npm run build -w @scolango/domain && npm run build -w @scolango/db && npm run build -w @scolango/api && npm run build -w @scolango/web",
     "start": "npm run start -w @scolango/api",
+    "pretypecheck": "npm run build -w @scolango/domain && npm run build -w @scolango/db",
     "typecheck": "npm run typecheck -w @scolango/domain && npm run typecheck -w @scolango/db && npm run typecheck -w @scolango/api && npm run typecheck -w @scolango/web",
     "test": "npm run test -w @scolango/domain && npm run test -w @scolango/api",
     "test:coverage": "npm run test:coverage -w @scolango/domain",

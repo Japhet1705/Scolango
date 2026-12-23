@@ -51,6 +51,11 @@ jobs:
           npm run db:deploy
           npm run db:seed
 
+      - name: Compiler les packages partagés (types consommés par l'API et le front)
+        run: |
+          npm run build -w @scolango/domain
+          npm run build -w @scolango/db
+
       - name: Lint
         run: npm run lint
 
