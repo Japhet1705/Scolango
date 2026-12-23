@@ -69,6 +69,19 @@ Choix structurants :
 l'API l'utilise dans `requirePermission`, le front dans `<Guard>` et pour construire le menu.
 Permissions ajoutées ou retirées → les deux côtés suivent immédiatement.
 
+## Inscription d'un élève et matricule
+
+`POST /api/eleves` (permission `eleves.ecrire`) crée en une transaction : la séquence de
+matricule de l'année (`Sequence`, clé `MATRICULE:AAAA`, incrément atomique), l'élève, le tuteur
+et le lien `EleveTuteur` s'il est fourni, puis l'`Inscription` dans la classe. Le matricule
+suit `formatMatricule` (`MAT-25-0033`). Le contrôle vérifie que la classe appartient bien à
+l'année demandée et que la date de naissance n'est pas dans le futur.
+
+`POST /api/classes` (permission `classes.ecrire`) crée la classe, ses `ClasseMatiere`
+(coefficient, enseignant) et, si fournis, ses `FraisScolaire`. Refus : nom déjà pris dans
+l'année (409), série d'un autre niveau (400), matière ou enseignant hors établissement (400).
+Le référentiel des formulaires est exposé par `GET /api/referentiel`.
+
 ## Gestion des erreurs
 
 Toutes les erreurs sortent au format :
@@ -82,9 +95,9 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
 
 ## Front
 
-- **Routes** (TanStack Router, code-based) : `/`, `/login`, `/eleves`, `/eleves/$eleveId`,
-  `/classes`, `/notes`, `/presences`, `/emploi-du-temps`, `/finance`, `/etablissement`,
-  `/utilisateurs`, `/journal`.
+- **Routes** (TanStack Router, code-based) : `/`, `/login`, `/eleves`, `/eleves/nouveau`,
+  `/eleves/$eleveId`, `/classes`, `/classes/nouvelle`, `/notes`, `/presences`,
+  `/emploi-du-temps`, `/finance`, `/etablissement`, `/utilisateurs`, `/journal`.
 - **État serveur** : TanStack Query (`useDashboard`, `useEleves`, `useClasses`, `useEleve`,
   `useUtilisateurs`, `useJournal`, `useEtablissement`). Les pages sont chargées à la demande
   (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau de bord).

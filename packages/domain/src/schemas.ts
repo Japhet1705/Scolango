@@ -70,12 +70,35 @@ export const creerEleveSchema = z.object({
 });
 export type CreerEleveInput = z.infer<typeof creerEleveSchema>;
 
+export const matiereClasseSchema = z.object({
+  matiereId: z.string().min(1, 'Matière manquante.'),
+  coefficient: z.coerce
+    .number()
+    .min(0.5, 'Coefficient minimal : 0,5.')
+    .max(20, 'Coefficient maximal : 20.'),
+  enseignantId: z.string().min(1).optional(),
+});
+
+export const fraisClasseSchema = z.object({
+  montantInscription: z.coerce.number().min(0, 'Montant négatif interdit.').max(1_000_000_000),
+  montantScolarite: z.coerce.number().min(0, 'Montant négatif interdit.').max(1_000_000_000),
+});
+
 export const creerClasseSchema = z.object({
   nom: z.string().trim().min(1, 'Le nom est requis.').max(60),
-  anneeScolaireId: z.string().min(1),
-  niveauId: z.string().min(1),
+  anneeScolaireId: z.string().min(1, 'Année scolaire manquante.'),
+  niveauId: z.string().min(1, 'Niveau manquant.'),
   serieId: z.string().min(1).optional(),
   capacite: z.coerce.number().int().min(1).max(200).optional(),
   profPrincipalId: z.string().min(1).optional(),
+  matieres: z
+    .array(matiereClasseSchema)
+    .min(1, 'Choisissez au moins une matière.')
+    .max(30, 'Trop de matières pour une classe.')
+    .refine(
+      (liste) => new Set(liste.map((m) => m.matiereId)).size === liste.length,
+      'Une même matière ne peut être choisie qu’une fois.',
+    ),
+  frais: fraisClasseSchema.optional(),
 });
 export type CreerClasseInput = z.infer<typeof creerClasseSchema>;

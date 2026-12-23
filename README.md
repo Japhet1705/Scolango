@@ -17,8 +17,8 @@ plusieurs postes et pour l'impression.
 |---|---|---|
 | Socle | Connexion | E-mail + mot de passe (Argon2id), session par jeton court + cookie httpOnly renouvelé par rotation |
 | Pilotage | Tableau de bord | Élèves, classes, enseignants, taux de recouvrement, effectifs par classe, répartition par sexe, moyennes par période, dernières inscriptions et activités |
-| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtre par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline) |
-| Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances |
+| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtre par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline), **inscription d'un nouvel élève** (identité, tuteur, classe — matricule attribué automatiquement) |
+| Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances, **création d'une classe** (matières, coefficients, enseignants, frais, pré-remplissage depuis une classe existante) |
 | Administration | Établissement | Identité de l'école, années scolaires |
 | Administration | Utilisateurs | Comptes, rôles, spécialités, dernier accès |
 | Administration | Journal d'audit | Connexions, échecs de connexion, actions sensibles (paginé) |
@@ -98,9 +98,11 @@ L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo
 - **Domaine** (`packages/domain`) : 76 tests, 100 % des lignes, 96,5 % des branches —
   moyennes pondérées, rangs avec ex-aequo, mentions, décisions de fin d'année, remises,
   soldes, numérotation, matrice de permissions.
-- **API** (`apps/api`) : 28 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
+- **API** (`apps/api`) : 31 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
   connexion, verrouillage après 5 échecs, rotation et révocation des sessions, RBAC par rôle,
-  pagination et filtres des élèves, dossier élève et situation financière, tableau de bord.
+  pagination et filtres des élèves, dossier élève et situation financière, référentiel,
+  création de classe (matières, frais, doublons, séries incohérentes), inscription d'un élève
+  avec matricule séquentiel, tableau de bord.
 
 Les tests d'intégration ont besoin d'une base dédiée (migrations + seed appliqués) :
 
@@ -123,12 +125,12 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 │   │   └── src/
 │   │       ├── lib/          # crypto (Argon2id), jwt, erreurs, validation, audit
 │   │       ├── plugins/      # authenticate + requirePermission
-│   │       └── routes/       # health, auth, etablissement, annees, classes, eleves, dashboard, journal, utilisateurs
+│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, eleves, dashboard, journal, utilisateurs
 │   └── web/                  # React 19 + Vite + Tailwind 4 + TanStack
 │       └── src/
 │           ├── components/   # design system (ui.tsx), AppShell, Guard
 │           ├── lib/          # client API, auth, requêtes, formats, navigation
-│           └── pages/        # Login, Dashboard, Élèves, Fiche élève, Classes, Utilisateurs, Journal, Établissement, placeholders
+│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève), Fiche élève, Classes (+ Nouvelle classe), Utilisateurs, Journal, Établissement, placeholders
 ├── packages/
 │   ├── domain/               # règles métier pures + schémas Zod + permissions (partagé API/front)
 │   └── db/                   # schéma Prisma, migrations, seed
@@ -159,7 +161,7 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 | Phase | Contenu | État |
 |---|---|---|
 | P1 — Socle | monorepo, CI, schéma + migration, auth/RBAC, design system, seed, écrans de lecture | **livrée** |
-| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | à venir |
+| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **en cours** — création de classes et inscription d'élèves livrées ; reste modification/suppression, matières du référentiel, import Excel, cartes |
 | P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | à venir |
 | P4 — Vie scolaire | présences, discipline, emploi du temps | à venir |
 | P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | à venir |

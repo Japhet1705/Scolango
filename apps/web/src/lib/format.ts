@@ -1,7 +1,9 @@
 const nombreFr = new Intl.NumberFormat('fr-FR');
 
 export function formatMontant(montant: number, devise = 'FCFA'): string {
-  return `${nombreFr.format(Math.round(montant))} ${devise}`;
+  // À l'affichage, le code ISO XOF est rendu par son nom courant : FCFA.
+  const libelle = devise === 'XOF' ? 'FCFA' : devise;
+  return `${nombreFr.format(Math.round(montant))} ${libelle}`;
 }
 
 export function formatNombre(valeur: number): string {
@@ -43,6 +45,8 @@ const ACTIONS_AUDIT: Record<string, string> = {
   'etablissement.initialiser': 'Initialisation de l’établissement',
   'annee.creer': 'Création d’une année scolaire',
   'eleves.importer': 'Import d’élèves',
+  'eleve.creer': 'Inscription d’un élève',
+  'classe.creer': 'Création d’une classe',
   'periode.verrouiller': 'Verrouillage d’une période',
   'paiements.import': 'Import de paiements',
 };

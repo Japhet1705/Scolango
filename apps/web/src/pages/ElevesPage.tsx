@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowUpRight, Search, Users } from 'lucide-react';
+import { ArrowUpRight, Plus, Search, Users } from 'lucide-react';
+import { can } from '@scolango/domain';
+import { useAuth } from '@/lib/auth';
 import { useClasses, useEleves } from '@/lib/queries';
 import { nomComplet, libelleStatutInscription } from '@/lib/format';
 import {
@@ -10,6 +12,7 @@ import {
   EmptyState,
   ErrorState,
   Input,
+  LienBouton,
   PageHeader,
   Pagination,
   Select,
@@ -22,6 +25,8 @@ import {
 const TAILLE_PAGE = 10;
 
 export function ElevesPage() {
+  const { auth } = useAuth();
+  const peutCreer = auth.status === 'auth' && can(auth.user.role, 'eleves.ecrire');
   const [page, setPage] = useState(1);
   const [recherche, setRecherche] = useState('');
   const [rechercheDifferee, setRechercheDifferee] = useState('');
@@ -56,6 +61,13 @@ export function ElevesPage() {
               ? `${total} élève${total > 1 ? 's' : ''} pour « ${rechercheDifferee} »`
               : `${total} élèves inscrits sur l’année active`
             : 'Chargement de la liste…'
+        }
+        actions={
+          peutCreer ? (
+            <LienBouton to="/eleves/nouveau" icon={Plus}>
+              Nouvel élève
+            </LienBouton>
+          ) : undefined
         }
       />
 

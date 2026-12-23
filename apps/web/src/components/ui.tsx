@@ -1,4 +1,5 @@
 import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { Link } from '@tanstack/react-router';
 import {
   AlertCircle,
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { formatNombre } from '@/lib/format';
+import type { RouteApp } from '@/lib/navigation';
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
@@ -80,6 +82,47 @@ export function IconButton({
     >
       <Icon size={16} aria-hidden="true" />
     </button>
+  );
+}
+
+/** Lien de navigation qui a l'apparence du bouton principal ou secondaire. */
+export function LienBouton({
+  to,
+  variant = 'primary',
+  size = 'md',
+  icon: Icon,
+  className,
+  children,
+}: {
+  to: RouteApp;
+  variant?: 'primary' | 'secondary' | 'ghost';
+  size?: 'sm' | 'md';
+  icon?: LucideIcon;
+  className?: string;
+  children: ReactNode;
+}) {
+  const tailles = {
+    sm: 'h-8 px-2.5 text-[12.5px] gap-1.5',
+    md: 'h-9 px-3.5 text-[13.5px] gap-2',
+  };
+  const variantes = {
+    primary: 'bg-accent text-accent-fg border border-transparent hover:bg-accent-2',
+    secondary: 'bg-surface text-ink border border-line-strong hover:border-ink-2 hover:bg-paper',
+    ghost: 'bg-transparent text-ink-2 border border-transparent hover:bg-surface-2 hover:text-ink',
+  };
+  return (
+    <Link
+      to={to}
+      className={cx(
+        'inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap transition-colors',
+        tailles[size],
+        variantes[variant],
+        className,
+      )}
+    >
+      {Icon ? <Icon size={15} aria-hidden="true" /> : null}
+      {children}
+    </Link>
   );
 }
 

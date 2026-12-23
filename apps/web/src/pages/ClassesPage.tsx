@@ -1,4 +1,6 @@
-import { Layers, UserRound } from 'lucide-react';
+import { Layers, Plus, UserRound } from 'lucide-react';
+import { can } from '@scolango/domain';
+import { useAuth } from '@/lib/auth';
 import { useClasses } from '@/lib/queries';
 import { formatDate, formatMontant } from '@/lib/format';
 import {
@@ -6,18 +8,27 @@ import {
   Card,
   EmptyState,
   ErrorState,
+  LienBouton,
   PageHeader,
   ProgressBar,
   Skeleton,
 } from '@/components/ui';
 
 export function ClassesPage() {
+  const { auth } = useAuth();
+  const peutCreer = auth.status === 'auth' && can(auth.user.role, 'classes.ecrire');
   const { data, isLoading, isError, refetch } = useClasses();
+
+  const actionsEntete = peutCreer ? (
+    <LienBouton to="/classes/nouvelle" icon={Plus}>
+      Nouvelle classe
+    </LienBouton>
+  ) : undefined;
 
   if (isLoading) {
     return (
       <div>
-        <PageHeader eyebrow="Scolarité" title="Classes" description="Chargement…" />
+        <PageHeader eyebrow="Scolarité" title="Classes" description="Chargement…" actions={actionsEntete} />
         <div className="grid gap-4 xl:grid-cols-2">
           <Skeleton className="h-[360px]" />
           <Skeleton className="h-[360px]" />
@@ -31,7 +42,7 @@ export function ClassesPage() {
   if (isError || !data) {
     return (
       <div>
-        <PageHeader eyebrow="Scolarité" title="Classes" />
+        <PageHeader eyebrow="Scolarité" title="Classes" actions={actionsEntete} />
         <Card>
           <ErrorState onRetry={() => void refetch()} />
         </Card>
@@ -48,6 +59,7 @@ export function ClassesPage() {
         eyebrow="Scolarité"
         title="Classes"
         description={`${classes.length} classe${classes.length > 1 ? 's' : ''} · ${totalEleves} élèves inscrits · matières, coefficients et frais de l’année active`}
+        actions={actionsEntete}
       />
 
       {classes.length === 0 ? (

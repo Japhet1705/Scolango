@@ -234,4 +234,46 @@ export interface EtablissementInfo {
   anneeActive: { id: string; libelle: string; dateDebut: string; dateFin: string; active: boolean; clotureeLe: string | null } | null;
 }
 
+export interface Referentiel {
+  niveaux: Array<{
+    id: string;
+    libelle: string;
+    ordre: number;
+    cycle: { code: string; libelle: string };
+  }>;
+  series: Array<{ id: string; code: string; libelle: string | null; niveauId: string }>;
+  matieres: Array<{ id: string; code: string; nom: string; groupe: string | null }>;
+  enseignants: Array<{ id: string; nom: string; prenom: string; specialite: string | null }>;
+  annees: Array<{ id: string; libelle: string; active: boolean }>;
+}
+
+export interface CreerClassePayload {
+  nom: string;
+  anneeScolaireId: string;
+  niveauId: string;
+  serieId?: string;
+  capacite?: number;
+  profPrincipalId?: string;
+  matieres: Array<{ matiereId: string; coefficient: number; enseignantId?: string }>;
+  frais?: { montantInscription: number; montantScolarite: number };
+}
+
+export interface CreerElevePayload {
+  nom: string;
+  prenom: string;
+  sexe: 'M' | 'F';
+  dateNaissance: string;
+  lieuNaissance?: string;
+  telephone?: string;
+  adresse?: string;
+  tuteur?: {
+    nom: string;
+    prenom: string;
+    lien: string;
+    telephone?: string;
+    email?: string;
+  };
+  inscription: { classeId: string; anneeScolaireId: string };
+}
+
 export type { Permission, Role };

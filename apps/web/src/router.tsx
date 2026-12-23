@@ -30,6 +30,12 @@ const JournalPage = lazy(() => import('./pages/JournalPage').then((m) => ({ defa
 const EtablissementPage = lazy(() =>
   import('./pages/EtablissementPage').then((m) => ({ default: m.EtablissementPage })),
 );
+const NouvelleClassePage = lazy(() =>
+  import('./pages/NouvelleClassePage').then((m) => ({ default: m.NouvelleClassePage })),
+);
+const NouvelElevePage = lazy(() =>
+  import('./pages/NouvelElevePage').then((m) => ({ default: m.NouvelElevePage })),
+);
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
@@ -149,12 +155,32 @@ const eleveDetailRoute = createRoute({
   },
 });
 
+const nouvelEleveRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/eleves/nouveau',
+  component: () => (
+    <Guard permission="eleves.ecrire">
+      <NouvelElevePage />
+    </Guard>
+  ),
+});
+
 const classesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/classes',
   component: () => (
     <Guard permission="classes.lire">
       <ClassesPage />
+    </Guard>
+  ),
+});
+
+const nouvelleClasseRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/classes/nouvelle',
+  component: () => (
+    <Guard permission="classes.ecrire">
+      <NouvelleClassePage />
     </Guard>
   ),
 });
@@ -233,8 +259,10 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   elevesRoute,
+  nouvelEleveRoute,
   eleveDetailRoute,
   classesRoute,
+  nouvelleClasseRoute,
   notesRoute,
   presencesRoute,
   emploiDuTempsRoute,

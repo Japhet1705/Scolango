@@ -1,7 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@scolango/db';
 import {
+  creerEleveSchema,
   elevesQuerySchema,
+  formatMatricule,
   idParamSchema,
   montantDu,
   montantFacture,
@@ -9,7 +11,8 @@ import {
   statutSolde,
   totalPaye,
 } from '@scolango/domain';
-import { notFound } from '../lib/errors.js';
+import { badRequest, notFound } from '../lib/errors.js';
+import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
 
 export async function elevesRoutes(app: FastifyInstance): Promise<void> {
@@ -109,6 +112,124 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
       },
       anneeScolaireId: anneeId ?? null,
     };
+  });
+
+  // ─── Inscription d'un nouvel élève ─────────────────────────────────────────
+  app.post('/', { preHandler: [app.requirePermission('eleves.ecrire')] }, async (request, reply) => {
+    const auth = request.authUser!;
+    const input = parseOrThrow(creerEleveSchema, request.body);
+
+    const naissance = new Date(`${input.dateNaissance}T00:00:00.000Z`);
+    if (Number.isNaN(naissance.getTime())) {
+      throw badRequest('DATE_INVALIDE', 'Date de naissance invalide.');
+    }
+    if (naissance.getTime() > Date.now()) {
+      throw badRequest('DATE_INVALIDE', 'La date de naissance ne peut pas être dans le futur.');
+    }
+
+    const [classe, annee] = await Promise.all([
+      app.prisma.classe.findFirst({
+        where: { id: input.inscription.classeId, ecoleId: auth.ecoleId },
+        select: { id: true, anneeScolaireId: true, nom: true },
+      }),
+      app.prisma.anneeScolaire.findFirst({
+        where: { id: input.inscription.anneeScolaireId, ecoleId: auth.ecoleId },
+        select: { id: true, dateDebut: true },
+      }),
+    ]);
+
+    if (!classe) throw badRequest('CLASSE_INVALIDE', 'Classe introuvable.');
+    if (!annee) throw badRequest('ANNEE_INVALIDE', 'Année scolaire introuvable.');
+    if (classe.anneeScolaireId !== annee.id) {
+      throw badRequest('CLASSE_HORS_ANNEE', 'Cette classe n’appartient pas à l’année scolaire choisie.');
+    }
+
+    const anneeDebut = annee.dateDebut.getUTCFullYear();
+    const cleSequence = `MATRICULE:${anneeDebut}`;
+
+    const resultat = await app.prisma.$transaction(async (tx) => {
+      const sequence = await tx.sequence.upsert({
+        where: { ecoleId_cle: { ecoleId: auth.ecoleId, cle: cleSequence } },
+        create: { ecoleId: auth.ecoleId, cle: cleSequence, valeur: 1 },
+        update: { valeur: { increment: 1 } },
+      });
+      const matricule = formatMatricule(anneeDebut, sequence.valeur);
+
+      const eleve = await tx.eleve.create({
+        data: {
+          ecoleId: auth.ecoleId,
+          matricule,
+          nom: input.nom,
+          prenom: input.prenom,
+          sexe: input.sexe,
+          dateNaissance: naissance,
+          lieuNaissance: input.lieuNaissance ?? null,
+          telephone: input.telephone ?? null,
+          adresse: input.adresse ?? null,
+        },
+      });
+
+      if (input.tuteur) {
+        const tuteur = await tx.tuteur.create({
+          data: {
+            ecoleId: auth.ecoleId,
+            nom: input.tuteur.nom,
+            prenom: input.tuteur.prenom,
+            lien: input.tuteur.lien,
+            telephone: input.tuteur.telephone ?? null,
+            email: input.tuteur.email ?? null,
+          },
+        });
+        await tx.eleveTuteur.create({
+          data: { eleveId: eleve.id, tuteurId: tuteur.id, prioritaire: true },
+        });
+      }
+
+      const inscription = await tx.inscription.create({
+        data: {
+          ecoleId: auth.ecoleId,
+          eleveId: eleve.id,
+          anneeScolaireId: annee.id,
+          classeId: classe.id,
+          statut: 'actif',
+          dateEntree: new Date(),
+        },
+      });
+
+      return { eleve, inscription };
+    });
+
+    await journaliser(app, {
+      action: 'eleve.creer',
+      entite: 'Eleve',
+      entiteId: resultat.eleve.id,
+      apres: {
+        matricule: resultat.eleve.matricule,
+        nom: resultat.eleve.nom,
+        prenom: resultat.eleve.prenom,
+        classe: classe.nom,
+      },
+      utilisateur: {
+        id: auth.id,
+        nom: auth.nom,
+        prenom: auth.prenom,
+        role: auth.role,
+        ecoleId: auth.ecoleId,
+      },
+      ip: request.ip,
+    });
+
+    return reply.code(201).send({
+      id: resultat.eleve.id,
+      matricule: resultat.eleve.matricule,
+      inscriptionId: resultat.inscription.id,
+      eleve: {
+        id: resultat.eleve.id,
+        matricule: resultat.eleve.matricule,
+        nom: resultat.eleve.nom,
+        prenom: resultat.eleve.prenom,
+      },
+    });
   });
 
   app.get('/:id', { preHandler: [app.requirePermission('eleves.lire')] }, async (request) => {

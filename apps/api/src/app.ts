@@ -17,6 +17,7 @@ import { healthRoutes } from './routes/health.js';
 import { authRoutes } from './routes/auth.js';
 import { anneesRoutes, etablissementRoutes } from './routes/etablissement.js';
 import { classesRoutes } from './routes/classes.js';
+import { referentielRoutes } from './routes/referentiel.js';
 import { elevesRoutes } from './routes/eleves.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { journalRoutes } from './routes/journal.js';
@@ -135,6 +136,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(etablissementRoutes, { prefix: '/api/etablissement' });
   await app.register(anneesRoutes, { prefix: '/api/annees' });
   await app.register(classesRoutes, { prefix: '/api/classes' });
+  await app.register(referentielRoutes, { prefix: '/api/referentiel' });
   await app.register(elevesRoutes, { prefix: '/api/eleves' });
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' });
   await app.register(journalRoutes, { prefix: '/api/journal' });
