@@ -1,0 +1,171 @@
+# Scolango v2
+
+**ERP scolaire pour les établissements d'Afrique subsaharienne francophone.**
+Élèves, classes, notes, présences, finance et pilotage — servis par une API unique, pensés pour
+plusieurs postes et pour l'impression.
+
+> **État : phase 1 (Socle) livrée.** Connexion, rôles et permissions, API, base PostgreSQL,
+> design system, seed réaliste, écrans Élèves / Classes / Établissement / Utilisateurs /
+> Journal d'audit. Les écrans Notes (P3), Présences et Emploi du temps (P4), Finance (P5)
+> sont annoncés dans le menu avec leur phase.
+
+---
+
+## Ce qui fonctionne aujourd'hui
+
+| Domaine | Écran | Contenu |
+|---|---|---|
+| Socle | Connexion | E-mail + mot de passe (Argon2id), session par jeton court + cookie httpOnly renouvelé par rotation |
+| Pilotage | Tableau de bord | Élèves, classes, enseignants, taux de recouvrement, effectifs par classe, répartition par sexe, moyennes par période, dernières inscriptions et activités |
+| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtre par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline) |
+| Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances |
+| Administration | Établissement | Identité de l'école, années scolaires |
+| Administration | Utilisateurs | Comptes, rôles, spécialités, dernier accès |
+| Administration | Journal d'audit | Connexions, échecs de connexion, actions sensibles (paginé) |
+
+Les rôles `parent` et `eleve` accèdent à « Mon espace » (les notes, absences et la situation
+financière y arriveront en phase 3). Chaque écran et chaque route API vérifie les permissions
+déclarées dans `packages/domain/src/rbac.ts`.
+
+## Stack
+
+- **Monorepo** npm workspaces : `apps/web`, `apps/api`, `packages/domain`, `packages/db`
+- **Front** : React 19 · Vite 8 · TypeScript strict · Tailwind CSS 4 · TanStack Router & Query · Recharts · lucide-react · fonts auto-hébergées (Instrument Sans, JetBrains Mono)
+- **API** : Node 22 · Fastify 5 · Zod · jose (JWT) · Argon2id (`@node-rs/argon2`) · rate limiting · Helmet · CORS
+- **Base** : PostgreSQL 16+ · Prisma 7 (un schéma, migrations versionnées)
+- **Qualité** : Vitest (domaine + intégration API) · ESLint · Prettier · GitHub Actions
+- **Déploiement** : Docker multi-stage · docker-compose (app + PostgreSQL) · voir [`DEPLOIEMENT.md`](./DEPLOIEMENT.md)
+
+## Démarrage rapide
+
+Prérequis : Node.js 22+, npm, PostgreSQL 16+ (ou Docker).
+
+```bash
+# 1. Dépendances
+npm install
+
+# 2. Configuration
+cp .env.example .env
+#   → renseigner DATABASE_URL et générer JWT_SECRET :  openssl rand -hex 48
+
+# 3. Base de données
+npm run db:generate        # client Prisma
+npm run db:migrate         # crée le schéma (migration initiale)
+npm run db:seed            # jeu de démonstration : 1 école, 4 classes, 32 élèves, notes, paiements…
+
+# 4. Lancer (API sur :4000, front sur :5173)
+npm run dev
+```
+
+- Front : <http://localhost:5173> (Vite proxifie `/api` vers l'API)
+- API : <http://localhost:4000/api/health>
+
+En production, `npm run build && npm start` : l'API sert le front compilé (`apps/web/dist`)
+sur la même origine.
+
+### Comptes de démonstration
+
+Créés par le seed uniquement. Mot de passe commun : **`Scolango!2026`** (`DEMO_PASSWORD`).
+L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo).
+
+| Rôle | E-mail |
+|---|---|
+| Administrateur | `admin@le-phare.ci` |
+| Directeur | `directeur@le-phare.ci` |
+| Censeur | `censeur@le-phare.ci` |
+| Surveillant | `surveillant@le-phare.ci` |
+| Secrétaire | `secretaire@le-phare.ci` |
+| Comptable | `comptable@le-phare.ci` |
+| Enseignant | `prof.maths@le-phare.ci` |
+| Parent | `parent1@le-phare.ci` |
+| Élève | `eleve1@le-phare.ci` |
+
+## Scripts
+
+| Commande | Effet |
+|---|---|
+| `npm run dev` | API (tsx watch) + front (Vite) en parallèle |
+| `npm run build` | Compile domaine, base, API et front |
+| `npm start` | Démarre l'API compilée (`NODE_ENV=production` sert le front) |
+| `npm run lint` | ESLint sur tout le dépôt |
+| `npm run typecheck` | `tsc --noEmit` sur les 4 workspaces |
+| `npm test` | Tests domaine + tests d'intégration API |
+| `npm run test:coverage` | Couverture du domaine (seuils : 90 % lignes, 88 % branches) |
+| `npm run db:generate` / `db:migrate` / `db:deploy` / `db:seed` / `db:reset` / `db:studio` | Cycle de vie Prisma |
+
+## Tests
+
+- **Domaine** (`packages/domain`) : 76 tests, 100 % des lignes, 96,5 % des branches —
+  moyennes pondérées, rangs avec ex-aequo, mentions, décisions de fin d'année, remises,
+  soldes, numérotation, matrice de permissions.
+- **API** (`apps/api`) : 28 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
+  connexion, verrouillage après 5 échecs, rotation et révocation des sessions, RBAC par rôle,
+  pagination et filtres des élèves, dossier élève et situation financière, tableau de bord.
+
+Les tests d'intégration ont besoin d'une base dédiée (migrations + seed appliqués) :
+
+```bash
+createdb scolango_test
+DATABASE_URL="postgresql://scolango@127.0.0.1:5432/scolango_test?schema=public" npm run db:deploy
+DATABASE_URL="postgresql://scolango@127.0.0.1:5432/scolango_test?schema=public" npm run db:seed
+TEST_DATABASE_URL="postgresql://scolango@127.0.0.1:5432/scolango_test?schema=public" npm test
+```
+
+En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes sont automatiques
+(`.github/workflows/ci.yml`).
+
+## Structure du dépôt
+
+```
+.
+├── apps/
+│   ├── api/                  # Fastify : routes, gardes RBAC, erreurs normalisées, tests
+│   │   └── src/
+│   │       ├── lib/          # crypto (Argon2id), jwt, erreurs, validation, audit
+│   │       ├── plugins/      # authenticate + requirePermission
+│   │       └── routes/       # health, auth, etablissement, annees, classes, eleves, dashboard, journal, utilisateurs
+│   └── web/                  # React 19 + Vite + Tailwind 4 + TanStack
+│       └── src/
+│           ├── components/   # design system (ui.tsx), AppShell, Guard
+│           ├── lib/          # client API, auth, requêtes, formats, navigation
+│           └── pages/        # Login, Dashboard, Élèves, Fiche élève, Classes, Utilisateurs, Journal, Établissement, placeholders
+├── packages/
+│   ├── domain/               # règles métier pures + schémas Zod + permissions (partagé API/front)
+│   └── db/                   # schéma Prisma, migrations, seed
+├── docs/ARCHITECTURE.md      # modèle de domaine et décisions
+├── .github/workflows/ci.yml
+├── Dockerfile · docker-compose.yml
+└── DEPLOIEMENT.md
+```
+
+## Sécurité
+
+- Mots de passe **Argon2id** (19 Mio, 2 passes) ; hash factice vérifié pour égaliser le temps
+  de réponse quand l'e-mail est inconnu.
+- Jeton d'accès JWT **15 min**, gardé en mémoire uniquement (jamais dans `localStorage`) ;
+  jeton de rafraîchissement opaque (48 octets) **haché en base**, cookie `httpOnly` `SameSite=Lax`,
+  **rotation à chaque renouvellement**, révocation de l'ancien, détection de rejeu.
+- Verrouillage du compte 15 minutes après 5 échecs ; rate limiting global (600 req/min) et
+  renforcé sur `/api/auth/login` (30 req/min).
+- Toute entrée est validée par Zod ; erreurs normalisées `{ error: { code, message, details? } }`.
+- Chaque requête est filtrée par `ecoleId` issu du jeton (pas du client).
+- Helmet + CSP en production, CORS restreint à `WEB_ORIGIN`.
+- Audit : connexions, échecs, actions sensibles (`JournalAudit`).
+- Aucun secret ni mot de passe par défaut hors mode démo ; le seed refuse de s'exécuter en
+  production si `DEMO_MODE` n'est pas explicitement `true`.
+
+## Feuille de route
+
+| Phase | Contenu | État |
+|---|---|---|
+| P1 — Socle | monorepo, CI, schéma + migration, auth/RBAC, design system, seed, écrans de lecture | **livrée** |
+| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | à venir |
+| P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | à venir |
+| P4 — Vie scolaire | présences, discipline, emploi du temps | à venir |
+| P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | à venir |
+| P6 — Pilotage & clôture | statistiques avancées, clôture d'année transactionnelle, archives | à venir |
+| P7 — Finitions | assistant IA, impression, PWA, déploiement | à venir |
+
+## Licence
+
+MIT — voir [`LICENSE`](./LICENSE).

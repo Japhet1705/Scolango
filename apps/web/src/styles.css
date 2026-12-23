@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+  --color-amber: var(--amber);
+  --color-amber-soft: var(--amber-soft);
+  --color-red: var(--red);
+  --color-red-soft: var(--red-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+}
+
+:root {
+  --paper: #f3f1ea;
+  --surface: #fffdf8;
+  --surface-2: #eae7dd;
+  --ink: #17201b;
+  --ink-2: #37443e;
+  --muted: #5f6d66;
+  --line: #ddd6c6;
+  --line-strong: #c6bca6;
+  --accent: #0e5a45;
+  --accent-2: #0a4636;
+  --accent-fg: #ffffff;
+  --accent-soft: #dfede6;
+  --amber: #8b5310;
+  --amber-soft: #f5e8d6;
+  --red: #922d2a;
+  --red-soft: #f5e0dd;
+  --ok: #1a6749;
+  --ok-soft: #deefe6;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --paper: #0d1210;
+  --surface: #131a16;
+  --surface-2: #1b241f;
+  --ink: #edf1eb;
+  --ink-2: #c6d0c9;
+  --muted: #8e9e94;
+  --line: #242f28;
+  --line-strong: #35433b;
+  --accent: #5cbe9a;
+  --accent-2: #79d1b0;
+  --accent-fg: #07130e;
+  --accent-soft: #133029;
+  --amber: #dfb072;
+  --amber-soft: #32271b;
+  --red: #e18d88;
+  --red-soft: #35201f;
+  --ok: #72c6a1;
+  --ok-soft: #16302a;
+  color-scheme: dark;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  * {
+    border-color: var(--line);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-fg);
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

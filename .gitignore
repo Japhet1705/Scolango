@@ -1,0 +1,27 @@
+# Dépendances
+node_modules/
+
+# Builds
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Environnement — ne jamais committer
+.env
+.env.local
+.env.*.local
+
+# Généré par Prisma
+packages/db/src/generated/
+
+# Fichiers d'exécution
+*.log
+.DS_Store
+apps/api/uploads/
+apps/api/.data/
+
+# Outils
+.idea/
+.vscode/*
+!.vscode/extensions.json

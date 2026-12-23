@@ -1,0 +1,41 @@
+{
+  "name": "scolango",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Scolango — ERP scolaire pour l'Afrique subsaharienne francophone",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "predev": "npm run build -w @scolango/domain && npm run build -w @scolango/db",
+    "dev": "concurrently -n api,web -c green,cyan \"npm run dev -w @scolango/api\" \"npm run dev -w @scolango/web\"",
+    "build": "npm run build -w @scolango/domain && npm run build -w @scolango/db && npm run build -w @scolango/api && npm run build -w @scolango/web",
+    "start": "npm run start -w @scolango/api",
+    "typecheck": "npm run typecheck -w @scolango/domain && npm run typecheck -w @scolango/db && npm run typecheck -w @scolango/api && npm run typecheck -w @scolango/web",
+    "test": "npm run test -w @scolango/domain && npm run test -w @scolango/api",
+    "test:coverage": "npm run test:coverage -w @scolango/domain",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "db:generate": "npm run db:generate -w @scolango/db",
+    "db:migrate": "npm run db:migrate -w @scolango/db",
+    "db:deploy": "npm run db:deploy -w @scolango/db",
+    "db:seed": "npm run db:seed -w @scolango/db",
+    "db:reset": "npm run db:reset -w @scolango/db",
+    "db:studio": "npm run db:studio -w @scolango/db"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^26.6.12",
+    "concurrently": "^10.1.0",
+    "eslint": "^9.39.5",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}

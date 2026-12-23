@@ -1,0 +1,81 @@
+import {
+  Building2,
+  CalendarCheck,
+  CalendarRange,
+  ClipboardList,
+  LayoutDashboard,
+  Layers,
+  ScrollText,
+  UserCog,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react';
+import type { Permission } from '@scolango/domain';
+
+export type RouteApp =
+  | '/'
+  | '/login'
+  | '/eleves'
+  | '/classes'
+  | '/notes'
+  | '/presences'
+  | '/emploi-du-temps'
+  | '/finance'
+  | '/etablissement'
+  | '/utilisateurs'
+  | '/journal';
+
+export interface ItemNavigation {
+  to: RouteApp;
+  label: string;
+  icon: LucideIcon;
+  permission?: Permission;
+  /** Phase de livraison pour les écrans encore en attente. */
+  phase?: string;
+  exact?: boolean;
+}
+
+export interface GroupeNavigation {
+  titre: string;
+  items: ItemNavigation[];
+}
+
+export const NAVIGATION: GroupeNavigation[] = [
+  {
+    titre: 'Pilotage',
+    items: [
+      { to: '/', label: 'Tableau de bord', icon: LayoutDashboard, permission: 'dashboard.lire', exact: true },
+    ],
+  },
+  {
+    titre: 'Scolarité',
+    items: [
+      { to: '/eleves', label: 'Élèves', icon: Users, permission: 'eleves.lire' },
+      { to: '/classes', label: 'Classes', icon: Layers, permission: 'classes.lire' },
+    ],
+  },
+  {
+    titre: 'Évaluation',
+    items: [{ to: '/notes', label: 'Notes & bulletins', icon: ClipboardList, permission: 'notes.lire', phase: 'P3' }],
+  },
+  {
+    titre: 'Vie scolaire',
+    items: [
+      { to: '/presences', label: 'Présences', icon: CalendarCheck, permission: 'presences.lire', phase: 'P4' },
+      { to: '/emploi-du-temps', label: 'Emploi du temps', icon: CalendarRange, permission: 'emploi_du_temps.lire', phase: 'P4' },
+    ],
+  },
+  {
+    titre: 'Finance',
+    items: [{ to: '/finance', label: 'Comptabilité', icon: Wallet, permission: 'finance.lire', phase: 'P5' }],
+  },
+  {
+    titre: 'Administration',
+    items: [
+      { to: '/etablissement', label: 'Établissement', icon: Building2, permission: 'etablissement.lire' },
+      { to: '/utilisateurs', label: 'Utilisateurs', icon: UserCog, permission: 'utilisateurs.lire' },
+      { to: '/journal', label: 'Journal d’audit', icon: ScrollText, permission: 'audit.lire' },
+    ],
+  },
+];

@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  qualite:
+    name: Lint · Typecheck · Tests · Build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: scolango
+          POSTGRES_PASSWORD: scolango
+          POSTGRES_DB: scolango_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U scolango -d scolango_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://scolango:scolango@localhost:5432/scolango_test?schema=public
+      JWT_SECRET: ci-secret-scolango-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
+      ACCESS_TOKEN_TTL_SECONDS: '900'
+      REFRESH_TOKEN_TTL_DAYS: '30'
+      WEB_ORIGIN: http://localhost:5173
+      COOKIE_SECURE: 'false'
+      DEMO_MODE: 'true'
+      DEMO_PASSWORD: 'Scolango!2026'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Générer le client Prisma
+        run: npm run db:generate
+
+      - name: Appliquer les migrations et le seed de test
+        run: |
+          npm run db:deploy
+          npm run db:seed
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests (domaine + intégration API)
+        run: npm run test
+
+      - name: Build
+        run: npm run build

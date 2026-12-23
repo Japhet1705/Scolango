@@ -1,0 +1,256 @@
+import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import {
+  Outlet,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useNavigate,
+} from '@tanstack/react-router';
+import { GraduationCap, Loader2 } from 'lucide-react';
+import { can } from '@scolango/domain';
+import { useAuth } from './lib/auth';
+import { AppShell } from './components/AppShell';
+import { Guard } from './components/Guard';
+import { LoginPage } from './pages/LoginPage';
+
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
+);
+const ElevesPage = lazy(() => import('./pages/ElevesPage').then((m) => ({ default: m.ElevesPage })));
+const EleveDetailPage = lazy(() =>
+  import('./pages/EleveDetailPage').then((m) => ({ default: m.EleveDetailPage })),
+);
+const ClassesPage = lazy(() =>
+  import('./pages/ClassesPage').then((m) => ({ default: m.ClassesPage })),
+);
+const UtilisateursPage = lazy(() =>
+  import('./pages/UtilisateursPage').then((m) => ({ default: m.UtilisateursPage })),
+);
+const JournalPage = lazy(() => import('./pages/JournalPage').then((m) => ({ default: m.JournalPage })));
+const EtablissementPage = lazy(() =>
+  import('./pages/EtablissementPage').then((m) => ({ default: m.EtablissementPage })),
+);
+const NotFoundPage = lazy(() =>
+  import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
+);
+
+type NomPlaceholder =
+  | 'NotesPage'
+  | 'PresencesPage'
+  | 'EmploiDuTempsPage'
+  | 'FinancePage'
+  | 'MonEspacePage';
+
+/** Charge à la demande un écran « phase suivante » du module Placeholders. */
+function ChargerPlaceholder({ nom }: { nom: NomPlaceholder }) {
+  const [Composant, setComposant] = useState<ComponentType | null>(null);
+
+  useEffect(() => {
+    let monte = true;
+    void import('./pages/Placeholders').then((module) => {
+      if (monte) setComposant(() => module[nom]);
+    });
+    return () => {
+      monte = false;
+    };
+  }, [nom]);
+
+  if (!Composant) return <ChargementPage />;
+  return <Composant />;
+}
+
+function ChargementPage() {
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 py-20 text-muted" role="status">
+      <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+      <p className="font-mono text-[10.5px] tracking-[0.14em] uppercase">Chargement…</p>
+    </div>
+  );
+}
+
+function SuspensePage({ children }: { children: ReactNode }) {
+  return <Suspense fallback={<ChargementPage />}>{children}</Suspense>;
+}
+
+function EcranDemarrage() {
+  return (
+    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-paper">
+      <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-accent-fg">
+        <GraduationCap size={20} aria-hidden="true" />
+      </span>
+      <p className="font-mono text-[10.5px] tracking-[0.14em] text-muted uppercase">
+        Chargement de la session…
+      </p>
+    </div>
+  );
+}
+
+function RootLayout() {
+  const { auth } = useAuth();
+  if (auth.status === 'chargement') return <EcranDemarrage />;
+  if (auth.status === 'anonyme') return <LoginPage />;
+  return (
+    <AppShell>
+      <SuspensePage>
+        <Outlet />
+      </SuspensePage>
+    </AppShell>
+  );
+}
+
+function HomeRoute() {
+  const { auth } = useAuth();
+  if (auth.status !== 'auth') return null;
+  if (!can(auth.user.role, 'dashboard.lire')) return <ChargerPlaceholder nom="MonEspacePage" />;
+  return <DashboardPage />;
+}
+
+function LoginRoute() {
+  const { auth } = useAuth();
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (auth.status === 'auth') void navigate({ to: '/', replace: true });
+  }, [auth.status, navigate]);
+  return null;
+}
+
+const rootRoute = createRootRoute({
+  component: RootLayout,
+  notFoundComponent: () => (
+    <SuspensePage>
+      <NotFoundPage />
+    </SuspensePage>
+  ),
+});
+
+const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: HomeRoute });
+const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', component: LoginRoute });
+
+const elevesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/eleves',
+  component: () => (
+    <Guard permission="eleves.lire">
+      <ElevesPage />
+    </Guard>
+  ),
+});
+
+const eleveDetailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/eleves/$eleveId',
+  component: function EleveDetailRoute() {
+    const { eleveId } = eleveDetailRoute.useParams();
+    return (
+      <Guard permission="eleves.lire">
+        <EleveDetailPage id={eleveId} />
+      </Guard>
+    );
+  },
+});
+
+const classesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/classes',
+  component: () => (
+    <Guard permission="classes.lire">
+      <ClassesPage />
+    </Guard>
+  ),
+});
+
+const notesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/notes',
+  component: () => (
+    <Guard permission="notes.lire">
+      <ChargerPlaceholder nom="NotesPage" />
+    </Guard>
+  ),
+});
+
+const presencesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/presences',
+  component: () => (
+    <Guard permission="presences.lire">
+      <ChargerPlaceholder nom="PresencesPage" />
+    </Guard>
+  ),
+});
+
+const emploiDuTempsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/emploi-du-temps',
+  component: () => (
+    <Guard permission="emploi_du_temps.lire">
+      <ChargerPlaceholder nom="EmploiDuTempsPage" />
+    </Guard>
+  ),
+});
+
+const financeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/finance',
+  component: () => (
+    <Guard permission="finance.lire">
+      <ChargerPlaceholder nom="FinancePage" />
+    </Guard>
+  ),
+});
+
+const etablissementRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/etablissement',
+  component: () => (
+    <Guard permission="etablissement.lire">
+      <EtablissementPage />
+    </Guard>
+  ),
+});
+
+const utilisateursRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/utilisateurs',
+  component: () => (
+    <Guard permission="utilisateurs.lire">
+      <UtilisateursPage />
+    </Guard>
+  ),
+});
+
+const journalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/journal',
+  component: () => (
+    <Guard permission="audit.lire">
+      <JournalPage />
+    </Guard>
+  ),
+});
+
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  loginRoute,
+  elevesRoute,
+  eleveDetailRoute,
+  classesRoute,
+  notesRoute,
+  presencesRoute,
+  emploiDuTempsRoute,
+  financeRoute,
+  etablissementRoute,
+  utilisateursRoute,
+  journalRoute,
+]);
+
+export const router = createRouter({
+  routeTree,
+  defaultPreload: 'intent',
+});
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+}

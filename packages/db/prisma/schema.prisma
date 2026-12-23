@@ -1,0 +1,653 @@
+// Scolango v2 — schéma de données
+// PostgreSQL 16+ · Prisma 7
+//
+// Conventions :
+//  - toutes les tables métier portent `ecoleId` (multi-tenant) ;
+//  - les faits (notes, paiements, présences) ne sont jamais supprimés :
+//    on archive ou on annule par écriture inverse ;
+//  - les montants sont en Decimal, jamais en Float.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+  runtime      = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Énumérations ────────────────────────────────────────────────────────────
+
+enum Role {
+  superadmin
+  admin
+  directeur
+  censeur
+  surveillant
+  secretaire
+  enseignant
+  comptable
+  parent
+  eleve
+}
+
+enum TypePeriode {
+  trimestre
+  semestre
+  examen
+}
+
+enum TypeNote {
+  interro1
+  interro2
+  devoir
+  composition
+  examen
+}
+
+enum StatutPresence {
+  present
+  absent
+  retard
+}
+
+enum StatutInscription {
+  actif
+  transfere
+  abandon
+  exclu
+  diplome
+}
+
+enum ModePaiement {
+  Wave
+  OrangeMoney
+  MTN
+  Especes
+  Cheque
+  Virement
+}
+
+enum TypePaiement {
+  inscription
+  scolarite
+  autre
+}
+
+enum StatutPaiement {
+  valide
+  annule
+}
+
+enum TypeRemise {
+  montant
+  pourcentage
+}
+
+enum TypeEvenementDiscipline {
+  avertissement
+  blame
+  exclusion
+  autre
+}
+
+// ─── Établissement (racine multi-tenant) ─────────────────────────────────────
+
+model Ecole {
+  id            String   @id @default(cuid())
+  nom           String
+  slug          String   @unique
+  adresse       String?
+  ville         String?
+  pays          String   @default("Côte d'Ivoire")
+  devise        String   @default("XOF")
+  telephone     String?
+  email         String?
+  logoPath      String?
+  signaturePath String?
+  cachetPath    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  utilisateurs         Utilisateur[]
+  anneesScolaires      AnneeScolaire[]
+  cycles               Cycle[]
+  niveaux              Niveau[]
+  series               Serie[]
+  classes              Classe[]
+  matieres             Matiere[]
+  classeMatieres       ClasseMatiere[]
+  eleves               Eleve[]
+  tuteurs              Tuteur[]
+  inscriptions         Inscription[]
+  periodes             Periode[]
+  notes                Note[]
+  presences            Presence[]
+  creneaux             Creneau[]
+  evenementsDiscipline EvenementDiscipline[]
+  fraisScolaires       FraisScolaire[]
+  echeances            Echeance[]
+  remises              Remise[]
+  paiements            Paiement[]
+  journalAudit         JournalAudit[]
+  piecesJointes        PieceJointe[]
+  sequences            Sequence[]
+}
+
+// ─── Comptes et sessions ────────────────────────────────────────────────────
+
+model Utilisateur {
+  id               String    @id @default(cuid())
+  ecoleId          String
+  email            String
+  passwordHash     String
+  nom              String
+  prenom           String
+  role             Role
+  telephone        String?
+  photoPath        String?
+  specialite       String?
+  actif            Boolean   @default(true)
+  tentativesEchec  Int       @default(0)
+  verrouilleJusqua DateTime?
+  dernierAccesLe   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  ecole               Ecole             @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  refreshTokens       RefreshToken[]
+  auditLogs           JournalAudit[]
+  paiementsCaissier   Paiement[]        @relation("Caissier")
+  paiementsAnnules    Paiement[]        @relation("AnnulationPaiement")
+  notesSaisies        Note[]            @relation("NoteSaisie")
+  presencesSaisies    Presence[]        @relation("PresenceSaisie")
+  evenementsSaisis    EvenementDiscipline[] @relation("EvenementSaisie")
+  creneaux            Creneau[]         @relation("CreneauEnseignant")
+  classesPrincipales  Classe[]          @relation("ProfPrincipal")
+  classeMatieres      ClasseMatiere[]   @relation("Enseignant")
+  remisesAutorisees   Remise[]          @relation("RemiseAutorisee")
+  piecesJointes       PieceJointe[]     @relation("PieceJointeUploaded")
+  tuteurProfil        Tuteur?
+  eleveProfil         Eleve?
+
+  @@unique([ecoleId, email])
+  @@index([ecoleId, role])
+}
+
+model RefreshToken {
+  id            String    @id @default(cuid())
+  utilisateurId String
+  jetonHash     String    @unique
+  expireLe      DateTime
+  revoqueLe     DateTime?
+  remplaceParId String?
+  userAgent     String?
+  ip            String?
+  createdAt     DateTime  @default(now())
+
+  utilisateur Utilisateur @relation(fields: [utilisateurId], references: [id], onDelete: Cascade)
+
+  @@index([utilisateurId])
+}
+
+// ─── Année scolaire et référentiel pédagogique ─────────────────────────────
+
+model AnneeScolaire {
+  id          String    @id @default(cuid())
+  ecoleId     String
+  libelle     String
+  dateDebut   DateTime  @db.Date
+  dateFin     DateTime  @db.Date
+  active      Boolean   @default(false)
+  clotureeLe  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  ecole          Ecole            @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  classes        Classe[]
+  inscriptions   Inscription[]
+  periodes       Periode[]
+  fraisScolaires FraisScolaire[]
+  remises        Remise[]
+  paiements      Paiement[]
+
+  @@unique([ecoleId, libelle])
+}
+
+model Cycle {
+  id        String  @id @default(cuid())
+  ecoleId   String
+  code      String
+  libelle   String
+  ministere String?
+  dren      String?
+  iep       String?
+
+  ecole   Ecole    @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  niveaux Niveau[]
+
+  @@unique([ecoleId, code])
+}
+
+model Niveau {
+  id       String @id @default(cuid())
+  ecoleId  String
+  cycleId  String
+  libelle  String
+  ordre    Int
+
+  ecole   Ecole    @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  cycle   Cycle    @relation(fields: [cycleId], references: [id], onDelete: Restrict)
+  series  Serie[]
+  classes Classe[]
+
+  @@unique([ecoleId, cycleId, libelle])
+  @@index([ecoleId, ordre])
+}
+
+model Serie {
+  id      String @id @default(cuid())
+  ecoleId String
+  niveauId String
+  code    String
+  libelle String?
+
+  ecole   Ecole    @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  niveau  Niveau   @relation(fields: [niveauId], references: [id], onDelete: Restrict)
+  classes Classe[]
+
+  @@unique([ecoleId, niveauId, code])
+}
+
+model Classe {
+  id              String  @id @default(cuid())
+  ecoleId         String
+  anneeScolaireId String
+  niveauId        String
+  serieId         String?
+  nom             String
+  capacite        Int?
+  profPrincipalId String?
+
+  ecole          Ecole            @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  anneeScolaire  AnneeScolaire    @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
+  niveau         Niveau           @relation(fields: [niveauId], references: [id], onDelete: Restrict)
+  serie          Serie?           @relation(fields: [serieId], references: [id], onDelete: Restrict)
+  profPrincipal  Utilisateur?     @relation("ProfPrincipal", fields: [profPrincipalId], references: [id], onDelete: SetNull)
+  inscriptions   Inscription[]
+  classeMatieres ClasseMatiere[]
+  creneaux       Creneau[]
+  fraisScolaires FraisScolaire[]
+
+  @@unique([ecoleId, anneeScolaireId, nom])
+  @@index([anneeScolaireId, niveauId])
+}
+
+model Matiere {
+  id      String  @id @default(cuid())
+  ecoleId String
+  nom     String
+  code    String
+  groupe  String?
+
+  ecole          Ecole           @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  classeMatieres ClasseMatiere[]
+  creneaux       Creneau[]
+
+  @@unique([ecoleId, code])
+}
+
+model ClasseMatiere {
+  id            String  @id @default(cuid())
+  ecoleId       String
+  classeId      String
+  matiereId     String
+  enseignantId  String?
+  coefficient   Float
+  ordre         Int     @default(0)
+
+  ecole      Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  classe     Classe        @relation(fields: [classeId], references: [id], onDelete: Cascade)
+  matiere    Matiere       @relation(fields: [matiereId], references: [id], onDelete: Restrict)
+  enseignant Utilisateur?  @relation("Enseignant", fields: [enseignantId], references: [id], onDelete: SetNull)
+  notes      Note[]
+
+  @@unique([classeId, matiereId])
+  @@index([enseignantId])
+}
+
+// ─── Élèves, tuteurs, inscriptions ──────────────────────────────────────────
+
+model Eleve {
+  id             String    @id @default(cuid())
+  ecoleId        String
+  matricule      String
+  nom            String
+  prenom         String
+  sexe           String
+  dateNaissance  DateTime  @db.Date
+  lieuNaissance  String?
+  telephone      String?
+  adresse        String?
+  photoPath      String?
+  utilisateurId  String?   @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  utilisateur   Utilisateur?  @relation(fields: [utilisateurId], references: [id], onDelete: SetNull)
+  inscriptions  Inscription[]
+  tuteurs       EleveTuteur[]
+  notes         Note[]
+  presences     Presence[]
+  paiements     Paiement[]
+  remises       Remise[]
+  evenements    EvenementDiscipline[]
+
+  @@unique([ecoleId, matricule])
+  @@index([ecoleId, nom, prenom])
+}
+
+model Tuteur {
+  id            String  @id @default(cuid())
+  ecoleId       String
+  nom           String
+  prenom        String
+  lien          String
+  telephone     String?
+  email         String?
+  profession    String?
+  adresse       String?
+  utilisateurId String? @unique
+
+  ecole       Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  utilisateur Utilisateur?  @relation(fields: [utilisateurId], references: [id], onDelete: SetNull)
+  eleves      EleveTuteur[]
+
+  @@index([ecoleId, nom])
+}
+
+model EleveTuteur {
+  id          String  @id @default(cuid())
+  eleveId     String
+  tuteurId    String
+  prioritaire Boolean @default(false)
+
+  eleve  Eleve  @relation(fields: [eleveId], references: [id], onDelete: Cascade)
+  tuteur Tuteur @relation(fields: [tuteurId], references: [id], onDelete: Cascade)
+
+  @@unique([eleveId, tuteurId])
+}
+
+model Inscription {
+  id               String            @id @default(cuid())
+  ecoleId          String
+  eleveId          String
+  anneeScolaireId  String
+  classeId         String
+  statut           StatutInscription @default(actif)
+  dateEntree       DateTime          @default(now())
+  dateSortie       DateTime?
+  motif            String?
+  decisionFinAnnee String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve         Eleve         @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  anneeScolaire AnneeScolaire @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
+  classe        Classe        @relation(fields: [classeId], references: [id], onDelete: Restrict)
+
+  @@unique([eleveId, anneeScolaireId])
+  @@index([classeId, statut])
+}
+
+// ─── Évaluation ─────────────────────────────────────────────────────────────
+
+model Periode {
+  id                String      @id @default(cuid())
+  ecoleId           String
+  anneeScolaireId   String
+  nom               String
+  type              TypePeriode
+  ordre             Int
+  dateDebut         DateTime?   @db.Date
+  dateFin           DateTime?   @db.Date
+  dateLimiteSaisie  DateTime?
+  verrouillee       Boolean     @default(false)
+  coefficient       Float       @default(1)
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  anneeScolaire AnneeScolaire @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
+  notes         Note[]
+
+  @@unique([anneeScolaireId, ordre])
+}
+
+model Note {
+  id              String    @id @default(cuid())
+  ecoleId         String
+  eleveId         String
+  classeMatiereId String
+  periodeId       String
+  type            TypeNote
+  valeur          Decimal   @db.Decimal(5, 2)
+  dateEvaluation  DateTime? @db.Date
+  saisieParId     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve         Eleve         @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  classeMatiere ClasseMatiere @relation(fields: [classeMatiereId], references: [id], onDelete: Restrict)
+  periode       Periode       @relation(fields: [periodeId], references: [id], onDelete: Restrict)
+  saisiePar     Utilisateur?  @relation("NoteSaisie", fields: [saisieParId], references: [id], onDelete: SetNull)
+
+  @@index([eleveId, periodeId])
+  @@index([classeMatiereId, periodeId])
+}
+
+// ─── Vie scolaire ───────────────────────────────────────────────────────────
+
+model Creneau {
+  id           String  @id @default(cuid())
+  ecoleId      String
+  classeId     String
+  matiereId    String
+  enseignantId String?
+  jour         Int
+  heureDebut   String
+  heureFin     String
+  salle        String?
+
+  ecole      Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  classe     Classe        @relation(fields: [classeId], references: [id], onDelete: Cascade)
+  matiere    Matiere       @relation(fields: [matiereId], references: [id], onDelete: Restrict)
+  enseignant Utilisateur?  @relation("CreneauEnseignant", fields: [enseignantId], references: [id], onDelete: SetNull)
+  presences  Presence[]
+
+  @@index([classeId, jour])
+  @@index([enseignantId, jour])
+}
+
+model Presence {
+  id         String         @id @default(cuid())
+  ecoleId    String
+  eleveId    String
+  creneauId  String?
+  date       DateTime       @db.Date
+  statut     StatutPresence
+  motif      String?
+  justifie   Boolean        @default(false)
+  saisiParId String?
+  createdAt  DateTime       @default(now())
+
+  ecole    Ecole        @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve    Eleve        @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  creneau  Creneau?     @relation(fields: [creneauId], references: [id], onDelete: SetNull)
+  saisiPar Utilisateur? @relation("PresenceSaisie", fields: [saisiParId], references: [id], onDelete: SetNull)
+
+  @@index([eleveId, date])
+  @@index([date, ecoleId])
+}
+
+model EvenementDiscipline {
+  id          String                   @id @default(cuid())
+  ecoleId     String
+  eleveId     String
+  date        DateTime                 @db.Date
+  type        TypeEvenementDiscipline
+  motif       String
+  sanction    String?
+  dureeJours  Int?
+  saisiParId  String?
+  createdAt   DateTime                 @default(now())
+
+  ecole    Ecole        @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve    Eleve        @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  saisiPar Utilisateur? @relation("EvenementSaisie", fields: [saisiParId], references: [id], onDelete: SetNull)
+
+  @@index([eleveId, date])
+}
+
+// ─── Finance ────────────────────────────────────────────────────────────────
+
+model FraisScolaire {
+  id                 String   @id @default(cuid())
+  ecoleId            String
+  classeId           String
+  anneeScolaireId    String
+  montantInscription Decimal  @db.Decimal(12, 2)
+  montantScolarite   Decimal  @db.Decimal(12, 2)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  classe        Classe        @relation(fields: [classeId], references: [id], onDelete: Restrict)
+  anneeScolaire AnneeScolaire @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
+  echeances     Echeance[]
+
+  @@unique([classeId, anneeScolaireId])
+}
+
+model Echeance {
+  id              String   @id @default(cuid())
+  ecoleId         String
+  fraisScolaireId String
+  libelle         String
+  montant         Decimal  @db.Decimal(12, 2)
+  dateLimite      DateTime @db.Date
+  ordre           Int
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  fraisScolaire FraisScolaire @relation(fields: [fraisScolaireId], references: [id], onDelete: Cascade)
+  paiements     Paiement[]
+
+  @@unique([fraisScolaireId, ordre])
+}
+
+model Remise {
+  id             String     @id @default(cuid())
+  ecoleId        String
+  eleveId        String
+  anneeScolaireId String
+  type           TypeRemise
+  valeur         Decimal    @db.Decimal(12, 2)
+  motif          String
+  actif          Boolean    @default(true)
+  autoriseParId  String?
+  createdAt      DateTime   @default(now())
+
+  ecole          Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve          Eleve         @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  anneeScolaire  AnneeScolaire @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
+  autorisePar    Utilisateur?  @relation("RemiseAutorisee", fields: [autoriseParId], references: [id], onDelete: SetNull)
+
+  @@index([eleveId, anneeScolaireId])
+}
+
+model Paiement {
+  id              String         @id @default(cuid())
+  ecoleId         String
+  eleveId         String
+  anneeScolaireId String
+  montant         Decimal        @db.Decimal(12, 2)
+  type            TypePaiement
+  datePaiement    DateTime       @db.Date
+  mode            ModePaiement
+  reference       String?
+  recuNumero      String
+  caissierId      String
+  echeanceId      String?
+  statut          StatutPaiement @default(valide)
+  annuleLe        DateTime?
+  annuleParId     String?
+  motifAnnulation String?
+  cleIdempotence  String?
+  createdAt       DateTime       @default(now())
+
+  ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve         Eleve         @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  anneeScolaire AnneeScolaire @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
+  caissier      Utilisateur   @relation("Caissier", fields: [caissierId], references: [id], onDelete: Restrict)
+  annulePar     Utilisateur?  @relation("AnnulationPaiement", fields: [annuleParId], references: [id], onDelete: SetNull)
+  echeance      Echeance?     @relation(fields: [echeanceId], references: [id], onDelete: SetNull)
+
+  @@unique([ecoleId, recuNumero])
+  @@unique([ecoleId, cleIdempotence])
+  @@index([eleveId, anneeScolaireId])
+}
+
+// ─── Traçabilité et fichiers ───────────────────────────────────────────────
+
+model JournalAudit {
+  id            String   @id @default(cuid())
+  ecoleId       String
+  utilisateurId String?
+  utilisateurNom String
+  role          Role?
+  action        String
+  entite        String
+  entiteId      String?
+  avant         Json?
+  apres         Json?
+  ip            String?
+  createdAt     DateTime @default(now())
+
+  ecole       Ecole        @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  utilisateur Utilisateur? @relation(fields: [utilisateurId], references: [id], onDelete: SetNull)
+
+  @@index([ecoleId, createdAt])
+}
+
+model PieceJointe {
+  id             String   @id @default(cuid())
+  ecoleId        String
+  type           String
+  chemin         String
+  nom            String
+  mime           String
+  taille         Int
+  uploadedParId  String?
+  createdAt      DateTime @default(now())
+
+  ecole       Ecole        @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  uploadedPar Utilisateur? @relation("PieceJointeUploaded", fields: [uploadedParId], references: [id], onDelete: SetNull)
+}
+
+// ─── Compteurs (matricules, reçus) ──────────────────────────────────────────
+
+model Sequence {
+  id       String @id @default(cuid())
+  ecoleId  String
+  cle      String
+  valeur   Int    @default(0)
+
+  ecole Ecole @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+
+  @@unique([ecoleId, cle])
+}

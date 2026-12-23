@@ -1,0 +1,99 @@
+const nombreFr = new Intl.NumberFormat('fr-FR');
+
+export function formatMontant(montant: number, devise = 'FCFA'): string {
+  return `${nombreFr.format(Math.round(montant))} ${devise}`;
+}
+
+export function formatNombre(valeur: number): string {
+  return nombreFr.format(valeur);
+}
+
+export function formatDecimal(valeur: number, decimales = 2): string {
+  return valeur.toFixed(decimales).replace('.', ',');
+}
+
+const dateCourte = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+const dateHeure = new Intl.DateTimeFormat('fr-FR', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+export function formatDate(valeur: string | Date): string {
+  return dateCourte.format(new Date(valeur));
+}
+
+export function formatDateHeure(valeur: string | Date): string {
+  return dateHeure.format(new Date(valeur));
+}
+
+export function initiales(prenom: string, nom: string): string {
+  return `${prenom.trim().charAt(0)}${nom.trim().charAt(0)}`.toUpperCase();
+}
+
+export function nomComplet(personne: { prenom: string; nom: string }): string {
+  return `${personne.prenom} ${personne.nom}`;
+}
+
+const ACTIONS_AUDIT: Record<string, string> = {
+  'auth.connexion': 'Connexion',
+  'auth.echec_connexion': 'Échec de connexion',
+  'etablissement.initialiser': 'Initialisation de l’établissement',
+  'annee.creer': 'Création d’une année scolaire',
+  'eleves.importer': 'Import d’élèves',
+  'periode.verrouiller': 'Verrouillage d’une période',
+  'paiements.import': 'Import de paiements',
+};
+
+export function libelleAction(action: string): string {
+  return ACTIONS_AUDIT[action] ?? action;
+}
+
+const LIBELLES_STATUT_SOLDE: Record<string, string> = {
+  solde: 'Soldé',
+  partiel: 'Partiel',
+  impaye: 'Impayé',
+  trop_percu: 'Trop-perçu',
+};
+
+export function libelleStatutSolde(statut: string): string {
+  return LIBELLES_STATUT_SOLDE[statut] ?? statut;
+}
+
+const LIBELLES_MODE: Record<string, string> = {
+  Wave: 'Wave',
+  OrangeMoney: 'Orange Money',
+  MTN: 'MTN MoMo',
+  Especes: 'Espèces',
+  Cheque: 'Chèque',
+  Virement: 'Virement',
+};
+
+export function libelleModePaiement(mode: string): string {
+  return LIBELLES_MODE[mode] ?? mode;
+}
+
+const LIBELLES_STATUT_INSCRIPTION: Record<string, string> = {
+  actif: 'Actif',
+  transfere: 'Transféré',
+  abandon: 'Abandon',
+  exclu: 'Exclu',
+  diplome: 'Diplômé',
+};
+
+export function libelleStatutInscription(statut: string): string {
+  return LIBELLES_STATUT_INSCRIPTION[statut] ?? statut;
+}
+
+const LIBELLES_DISCIPLINE: Record<string, string> = {
+  avertissement: 'Avertissement',
+  blame: 'Blâme',
+  exclusion: 'Exclusion',
+  autre: 'Autre',
+};
+
+export function libelleDiscipline(type: string): string {
+  return LIBELLES_DISCIPLINE[type] ?? type;
+}
