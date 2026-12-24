@@ -1,17 +1,25 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './api';
 import type {
+  AppelJour,
   BulletinClasseData,
   BulletinEleveData,
   ChangerStatutPayload,
   ClasseItem,
   CreerClassePayload,
+  CreerCreneauPayload,
+  CreerDisciplinePayload,
   CreerElevePayload,
   CreerPeriodePayload,
   CreerUtilisateurPayload,
+  CreneauEmploiDuTemps,
   DashboardData,
+  DisciplineItem,
+  DisciplinePage,
   EleveDetail,
   ElevesPage,
+  EmploiDuTempsResponse,
+  EnregistrerAppelPayload,
   EnregistrerNotesPayload,
   EtablissementInfo,
   GrilleNotes,
@@ -19,15 +27,19 @@ import type {
   JournalPage,
   MatiereItem,
   MesBulletins,
+  MesPresences,
   ModifierClassePayload,
+  ModifierDisciplinePayload,
   ModifierElevePayload,
   ModifierPeriodePayload,
   ModifierUtilisateurPayload,
   PeriodeItem,
   PeriodesResponse,
+  PresenceEleveDetail,
   RapportImportEleves,
   RapportImportNotes,
   Referentiel,
+  SuiviPresences,
   TypeNote,
   UtilisateurCree,
   UtilisateurItem,
@@ -346,11 +358,12 @@ export function useReinitialiserMotDePasse() {
 
 // ─── Phase 3 : périodes, notes, bulletins ──────────────────────────────────
 
-export function usePeriodes() {
+export function usePeriodes(enabled = true) {
   return useQuery({
     queryKey: ['periodes'],
     queryFn: () => apiFetch<PeriodesResponse>('/periodes'),
     staleTime: 30_000,
+    enabled,
   });
 }
 
@@ -524,6 +537,229 @@ export function useEnregistrerAppreciation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['bulletins-classe'] }),
         queryClient.invalidateQueries({ queryKey: ['bulletin-eleve'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
+// ─── Phase 4 : vie scolaire (présences, discipline, emploi du temps) ───────
+
+function invaliderVieScolaire(queryClient: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['appel'] }),
+    queryClient.invalidateQueries({ queryKey: ['suivi-presences'] }),
+    queryClient.invalidateQueries({ queryKey: ['presence-eleve'] }),
+    queryClient.invalidateQueries({ queryKey: ['mes-presences'] }),
+    queryClient.invalidateQueries({ queryKey: ['discipline'] }),
+    queryClient.invalidateQueries({ queryKey: ['journal'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+  ]);
+}
+
+export interface ParametresAppel {
+  classeId: string;
+  date: string;
+  creneauId?: string | null;
+}
+
+export function useAppel(params: ParametresAppel | null) {
+  const recherche = new URLSearchParams();
+  if (params) {
+    recherche.set('classeId', params.classeId);
+    recherche.set('date', params.date);
+    if (params.creneauId) recherche.set('creneauId', params.creneauId);
+  }
+  return useQuery({
+    queryKey: ['appel', params?.classeId ?? '', params?.date ?? '', params?.creneauId ?? ''],
+    queryFn: () => apiFetch<AppelJour>(`/presences/appel?${recherche.toString()}`),
+    enabled: Boolean(params?.classeId && params.date),
+    retry: false,
+  });
+}
+
+export function useEnregistrerAppel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: EnregistrerAppelPayload) =>
+      apiFetch<{ ok: boolean; enregistres: number; statistiques: { presents: number; absents: number; retards: number } }>(
+        '/presences/appel',
+        { method: 'PUT', body: payload },
+      ),
+    onSuccess: async () => {
+      await invaliderVieScolaire(queryClient);
+    },
+  });
+}
+
+export function useJustifierPresence() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...payload
+    }: {
+      id: string;
+      justifie: boolean;
+      motif?: string | null;
+    }) =>
+      apiFetch<{ ok: boolean; id: string; justifie: boolean; motif: string | null }>(
+        `/presences/${encodeURIComponent(id)}/justifier`,
+        { method: 'POST', body: payload },
+      ),
+    onSuccess: async () => {
+      await invaliderVieScolaire(queryClient);
+    },
+  });
+}
+
+export function useSuiviPresences(classeId: string | null, periodeId: string | null) {
+  const recherche = new URLSearchParams();
+  if (classeId) recherche.set('classeId', classeId);
+  if (periodeId) recherche.set('periodeId', periodeId);
+  return useQuery({
+    queryKey: ['suivi-presences', classeId ?? '', periodeId ?? ''],
+    queryFn: () => apiFetch<SuiviPresences>(`/presences/suivi?${recherche.toString()}`),
+    enabled: Boolean(classeId),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function usePresenceEleve(eleveId: string | null, periodeId: string | null) {
+  return useQuery({
+    queryKey: ['presence-eleve', eleveId ?? '', periodeId ?? ''],
+    queryFn: () =>
+      apiFetch<PresenceEleveDetail>(
+        `/presences/eleves/${encodeURIComponent(eleveId ?? '')}` +
+          (periodeId ? `?periodeId=${encodeURIComponent(periodeId)}` : ''),
+      ),
+    enabled: Boolean(eleveId),
+    retry: false,
+  });
+}
+
+export function useMesPresences() {
+  return useQuery({
+    queryKey: ['mes-presences'],
+    queryFn: () => apiFetch<MesPresences>('/presences/mes'),
+    staleTime: 60_000,
+  });
+}
+
+export interface ParametresDiscipline {
+  page: number;
+  pageSize: number;
+  classeId?: string;
+  eleveId?: string;
+}
+
+export function useDiscipline(params: ParametresDiscipline) {
+  const recherche = new URLSearchParams();
+  recherche.set('page', String(params.page));
+  recherche.set('pageSize', String(params.pageSize));
+  if (params.classeId) recherche.set('classeId', params.classeId);
+  if (params.eleveId) recherche.set('eleveId', params.eleveId);
+  return useQuery({
+    queryKey: ['discipline', params.page, params.pageSize, params.classeId ?? '', params.eleveId ?? ''],
+    queryFn: () => apiFetch<DisciplinePage>(`/discipline?${recherche.toString()}`),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCreerDiscipline() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreerDisciplinePayload) =>
+      apiFetch<DisciplineItem>('/discipline', { method: 'POST', body: payload }),
+    onSuccess: async () => {
+      await invaliderVieScolaire(queryClient);
+    },
+  });
+}
+
+export function useModifierDiscipline() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: { id: string } & ModifierDisciplinePayload) =>
+      apiFetch<DisciplineItem>(`/discipline/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+    onSuccess: async () => {
+      await invaliderVieScolaire(queryClient);
+    },
+  });
+}
+
+export function useSupprimerDiscipline() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ ok: boolean }>(`/discipline/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      await invaliderVieScolaire(queryClient);
+    },
+  });
+}
+
+export interface ParametresEmploiDuTemps {
+  classeId?: string | null;
+  enseignantId?: string | null;
+}
+
+export function useEmploiDuTemps(params: ParametresEmploiDuTemps | null) {
+  const recherche = new URLSearchParams();
+  if (params?.classeId) recherche.set('classeId', params.classeId);
+  if (params?.enseignantId) recherche.set('enseignantId', params.enseignantId);
+  return useQuery({
+    queryKey: ['emploi-du-temps', params?.classeId ?? '', params?.enseignantId ?? ''],
+    queryFn: () => apiFetch<EmploiDuTempsResponse>(`/emploi-du-temps?${recherche.toString()}`),
+    enabled: params !== null,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function useCreerCreneau() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreerCreneauPayload) =>
+      apiFetch<CreneauEmploiDuTemps>('/emploi-du-temps', { method: 'POST', body: payload }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['emploi-du-temps'] }),
+        queryClient.invalidateQueries({ queryKey: ['appel'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
+export function useModifierCreneau() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: { id: string } & CreerCreneauPayload) =>
+      apiFetch<CreneauEmploiDuTemps>(`/emploi-du-temps/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        body: payload,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['emploi-du-temps'] }),
+        queryClient.invalidateQueries({ queryKey: ['appel'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
+export function useSupprimerCreneau() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<{ ok: boolean }>(`/emploi-du-temps/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['emploi-du-temps'] }),
+        queryClient.invalidateQueries({ queryKey: ['appel'] }),
         queryClient.invalidateQueries({ queryKey: ['journal'] }),
       ]);
     },

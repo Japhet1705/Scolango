@@ -53,6 +53,12 @@ const CarteScolairePage = lazy(() =>
 );
 const CartesPage = lazy(() => import('./pages/CartesPage').then((m) => ({ default: m.CartesPage })));
 const NotesPage = lazy(() => import('./pages/NotesPage').then((m) => ({ default: m.NotesPage })));
+const PresencesPage = lazy(() =>
+  import('./pages/PresencesPage').then((m) => ({ default: m.PresencesPage })),
+);
+const EmploiDuTempsPage = lazy(() =>
+  import('./pages/EmploiDuTempsPage').then((m) => ({ default: m.EmploiDuTempsPage })),
+);
 const MonEspacePage = lazy(() =>
   import('./pages/MonEspacePage').then((m) => ({ default: m.MonEspacePage })),
 );
@@ -60,7 +66,7 @@ const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
 
-type NomPlaceholder = 'PresencesPage' | 'EmploiDuTempsPage' | 'FinancePage';
+type NomPlaceholder = 'FinancePage';
 
 /** Charge à la demande un écran « phase suivante » du module Placeholders. */
 function ChargerPlaceholder({ nom }: { nom: NomPlaceholder }) {
@@ -284,7 +290,7 @@ const presencesRoute = createRoute({
   path: '/presences',
   component: () => (
     <Guard permission="presences.lire">
-      <ChargerPlaceholder nom="PresencesPage" />
+      <PresencesPage />
     </Guard>
   ),
 });
@@ -294,7 +300,7 @@ const emploiDuTempsRoute = createRoute({
   path: '/emploi-du-temps',
   component: () => (
     <Guard permission="emploi_du_temps.lire">
-      <ChargerPlaceholder nom="EmploiDuTempsPage" />
+      <EmploiDuTempsPage />
     </Guard>
   ),
 });

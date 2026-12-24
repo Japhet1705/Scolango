@@ -71,8 +71,8 @@ export const NAVIGATION: GroupeNavigation[] = [
   {
     titre: 'Vie scolaire',
     items: [
-      { to: '/presences', label: 'Présences', icon: CalendarCheck, permission: 'presences.lire', phase: 'P4' },
-      { to: '/emploi-du-temps', label: 'Emploi du temps', icon: CalendarRange, permission: 'emploi_du_temps.lire', phase: 'P4' },
+      { to: '/presences', label: 'Présences', icon: CalendarCheck, permission: 'presences.lire' },
+      { to: '/emploi-du-temps', label: 'Emploi du temps', icon: CalendarRange, permission: 'emploi_du_temps.lire' },
     ],
   },
   {

@@ -38,6 +38,25 @@ export function formatDateHeure(valeur: string | Date): string {
   return dateHeure.format(versDate(valeur));
 }
 
+const dateLongue = new Intl.DateTimeFormat('fr-FR', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+
+export function formatDateLongue(valeur: string | Date): string {
+  return dateLongue.format(versDate(valeur));
+}
+
+/** Date locale du jour au format « AAAA-MM-JJ » (sans décalage UTC). */
+export function dateLocaleIso(date = new Date()): string {
+  const annee = date.getFullYear();
+  const mois = String(date.getMonth() + 1).padStart(2, '0');
+  const jour = String(date.getDate()).padStart(2, '0');
+  return `${annee}-${mois}-${jour}`;
+}
+
 export function initiales(prenom: string, nom: string): string {
   return `${prenom.trim().charAt(0)}${nom.trim().charAt(0)}`.toUpperCase();
 }
@@ -72,8 +91,46 @@ const ACTIONS_AUDIT: Record<string, string> = {
   'notes.saisir': 'Saisie de notes',
   'notes.importer': 'Import de notes',
   'appreciation.enregistrer': 'Appréciation enregistrée',
+  'presences.appel': 'Appel enregistré',
+  'presence.justifier': 'Justification d’absence',
+  'discipline.creer': 'Événement de discipline',
+  'discipline.modifier': 'Modification d’un événement de discipline',
+  'discipline.supprimer': 'Suppression d’un événement de discipline',
+  'creneau.creer': 'Création d’un créneau',
+  'creneau.modifier': 'Modification d’un créneau',
+  'creneau.supprimer': 'Suppression d’un créneau',
   'paiements.import': 'Import de paiements',
 };
+
+const LIBELLES_STATUT_PRESENCE: Record<string, string> = {
+  present: 'Présent',
+  absent: 'Absent',
+  retard: 'Retard',
+};
+
+export function libelleStatutPresence(statut: string): string {
+  return LIBELLES_STATUT_PRESENCE[statut] ?? statut;
+}
+
+const LIBELLES_TYPE_DISCIPLINE: Record<string, string> = {
+  avertissement: 'Avertissement',
+  blame: 'Blâme',
+  exclusion: 'Exclusion',
+  autre: 'Autre',
+};
+
+export function libelleTypeDiscipline(type: string): string {
+  return LIBELLES_TYPE_DISCIPLINE[type] ?? type;
+}
+
+/** Jours de classe affichés (1 = lundi … 6 = samedi). */
+export const JOURS_AFFICHES = [1, 2, 3, 4, 5, 6] as const;
+
+const NOMS_JOURS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+
+export function libelleJour(jour: number): string {
+  return NOMS_JOURS[jour] ?? `Jour ${jour}`;
+}
 
 const LIBELLES_TYPE_NOTE: Record<string, string> = {
   interro1: 'Interro. 1',

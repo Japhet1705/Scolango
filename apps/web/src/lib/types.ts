@@ -585,4 +585,189 @@ export interface MesBulletins {
   }>;
 }
 
+// ─── Phase 4 : vie scolaire (présences, discipline, emploi du temps) ───────
+
+export type StatutPresence = 'present' | 'absent' | 'retard';
+export type TypeEvenementDiscipline = 'avertissement' | 'blame' | 'exclusion' | 'autre';
+
+export interface CreneauEmploiDuTemps {
+  id: string;
+  jour: number;
+  heureDebut: string;
+  heureFin: string;
+  salle: string | null;
+  matiere: { id: string; code: string; nom: string };
+  enseignant: { id: string; nom: string; prenom: string } | null;
+  classe: { id: string; nom: string };
+}
+
+export interface AppelEleve {
+  id: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  statut: StatutPresence | null;
+  motif: string | null;
+  justifie: boolean;
+  presenceId: string | null;
+}
+
+export interface AppelJour {
+  classe: { id: string; nom: string; effectif: number };
+  date: string;
+  jour: number;
+  jourOuvre: boolean;
+  creneau: CreneauEmploiDuTemps | null;
+  creneauxJour: CreneauEmploiDuTemps[];
+  eleves: AppelEleve[];
+  statistiques: {
+    effectif: number;
+    appeles: number;
+    presents: number;
+    absents: number;
+    retards: number;
+    nonAppeles: number;
+  };
+  peutSaisir: boolean;
+}
+
+export interface LigneAppelPayload {
+  eleveId: string;
+  statut: StatutPresence;
+  motif?: string | null;
+  justifie?: boolean;
+}
+
+export interface EnregistrerAppelPayload {
+  classeId: string;
+  date: string;
+  creneauId?: string | null;
+  lignes: LigneAppelPayload[];
+}
+
+export interface ResumeAssiduite {
+  absences: number;
+  absencesJustifiees: number;
+  absencesNonJustifiees: number;
+  retards: number;
+  joursOuvres: number;
+  tauxPresence: number | null;
+}
+
+export interface SuiviPresenceEleve extends ResumeAssiduite {
+  eleveId: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+}
+
+export interface SuiviPresences {
+  classe: { id: string; nom: string };
+  periode: { id: string; nom: string } | null;
+  du: string;
+  au: string;
+  joursOuvres: number;
+  eleves: SuiviPresenceEleve[];
+  statistiques: {
+    effectif: number;
+    absences: number;
+    absencesJustifiees: number;
+    absencesNonJustifiees: number;
+    retards: number;
+    tauxPresence: number | null;
+  };
+}
+
+export interface EvenementPresenceEleve {
+  id: string;
+  date: string;
+  statut: StatutPresence;
+  motif: string | null;
+  justifie: boolean;
+  creneau: { heureDebut: string; heureFin: string; matiere: { code: string; nom: string } } | null;
+}
+
+export interface PresenceEleveDetail {
+  eleve: {
+    id: string;
+    matricule: string;
+    nom: string;
+    prenom: string;
+    statut: StatutInscription | null;
+    classe: { id: string; nom: string } | null;
+  };
+  periode: { id: string; nom: string } | null;
+  du: string | null;
+  au: string | null;
+  resume: ResumeAssiduite;
+  evenements: EvenementPresenceEleve[];
+}
+
+export interface MesPresences {
+  annee: { id: string; libelle: string } | null;
+  eleves: Array<{
+    id: string;
+    matricule: string;
+    nom: string;
+    prenom: string;
+    classe: { id: string; nom: string } | null;
+    absences: number;
+    absencesJustifiees: number;
+    absencesNonJustifiees: number;
+    retards: number;
+    joursOuvres: number;
+    tauxPresence: number | null;
+    dernieres: Array<{ date: string; statut: StatutPresence; motif: string | null; justifie: boolean }>;
+  }>;
+}
+
+export interface DisciplineItem {
+  id: string;
+  date: string;
+  type: TypeEvenementDiscipline;
+  motif: string;
+  sanction: string | null;
+  dureeJours: number | null;
+  eleve: { id: string; nom: string; prenom: string; matricule: string; classe: { id: string; nom: string } | null };
+  saisiPar: string | null;
+}
+
+export interface DisciplinePage {
+  data: DisciplineItem[];
+  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+}
+
+export interface CreerDisciplinePayload {
+  eleveId: string;
+  date: string;
+  type: TypeEvenementDiscipline;
+  motif: string;
+  sanction?: string | null;
+  dureeJours?: number | null;
+}
+
+export interface ModifierDisciplinePayload {
+  date?: string;
+  type?: TypeEvenementDiscipline;
+  motif?: string;
+  sanction?: string | null;
+  dureeJours?: number | null;
+}
+
+export interface EmploiDuTempsResponse {
+  classe: { id: string; nom: string } | null;
+  enseignant: { id: string; nom: string; prenom: string } | null;
+  data: CreneauEmploiDuTemps[];
+}
+
+export interface CreerCreneauPayload {
+  classeId: string;
+  matiereId: string;
+  enseignantId?: string | null;
+  jour: number;
+  heureDebut: string;
+  heureFin: string;
+  salle?: string | null;
+}
+
 export type { Permission, Role, TypeNote };

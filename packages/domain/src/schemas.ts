@@ -5,6 +5,12 @@
 import { z } from 'zod';
 import { ROLES } from './rbac.js';
 import { NOTE_MAX, NOTE_MIN, NOTE_TYPES } from './notes.js';
+import {
+  HEURE_REGEX,
+  JOURS_SEMAINE,
+  STATUTS_PRESENCE,
+  TYPES_EVENEMENT_DISCIPLINE,
+} from './vie-scolaire.js';
 
 export const emailSchema = z
   .string()
@@ -298,3 +304,97 @@ export const enregistrerAppreciationSchema = z.object({
   texte: z.string().trim().max(600, '600 caractères maximum.'),
 });
 export type EnregistrerAppreciationInput = z.infer<typeof enregistrerAppreciationSchema>;
+
+// ─── Vie scolaire (P4) : présences, discipline, emploi du temps ────────────
+
+export const statutPresenceSchema = z.enum(STATUTS_PRESENCE);
+export const typeEvenementDisciplineSchema = z.enum(TYPES_EVENEMENT_DISCIPLINE);
+
+const heureSchema = z.string().regex(HEURE_REGEX, 'Heure attendue au format HH:MM.');
+
+export const appelQuerySchema = z.object({
+  classeId: z.string().min(1, 'Classe manquante.'),
+  date: dateIsoSchema.optional(),
+  creneauId: z.string().min(1).max(60).optional(),
+});
+export type AppelQuery = z.infer<typeof appelQuerySchema>;
+
+export const ligneAppelSchema = z.object({
+  eleveId: z.string().min(1),
+  statut: statutPresenceSchema,
+  motif: z.string().trim().max(120, 'Motif trop long (120 caractères maximum).').nullable().optional(),
+  justifie: z.boolean().optional(),
+});
+
+export const enregistrerAppelSchema = z.object({
+  classeId: z.string().min(1, 'Classe manquante.'),
+  date: dateIsoSchema,
+  creneauId: z.string().min(1).nullable().optional(),
+  lignes: z
+    .array(ligneAppelSchema)
+    .min(1, 'Aucun élève à enregistrer.')
+    .max(300, 'Trop d’élèves pour un seul appel.'),
+});
+export type EnregistrerAppelInput = z.infer<typeof enregistrerAppelSchema>;
+
+export const justifierPresenceSchema = z.object({
+  justifie: z.boolean(),
+  motif: z.string().trim().max(120).nullable().optional(),
+});
+
+export const suiviPresencesQuerySchema = z.object({
+  classeId: z.string().min(1, 'Classe manquante.'),
+  periodeId: z.string().min(1).max(60).optional(),
+});
+
+export const presenceEleveQuerySchema = z.object({
+  periodeId: z.string().min(1).max(60).optional(),
+});
+
+export const creerEvenementDisciplineSchema = z.object({
+  eleveId: z.string().min(1, 'Élève manquant.'),
+  date: dateIsoSchema,
+  type: typeEvenementDisciplineSchema,
+  motif: z.string().trim().min(3, 'Le motif est requis (3 caractères minimum).').max(500),
+  sanction: z.string().trim().max(200).nullable().optional(),
+  dureeJours: z.coerce.number().int().min(0).max(60).nullable().optional(),
+});
+export type CreerEvenementDisciplineInput = z.infer<typeof creerEvenementDisciplineSchema>;
+
+export const modifierEvenementDisciplineSchema = z.object({
+  date: dateIsoSchema.optional(),
+  type: typeEvenementDisciplineSchema.optional(),
+  motif: z.string().trim().min(3, 'Le motif est requis (3 caractères minimum).').max(500).optional(),
+  sanction: z.string().trim().max(200).nullable().optional(),
+  dureeJours: z.coerce.number().int().min(0).max(60).nullable().optional(),
+});
+
+export const disciplineQuerySchema = paginationSchema.extend({
+  classeId: z.string().min(1).max(60).optional(),
+  eleveId: z.string().min(1).max(60).optional(),
+  type: typeEvenementDisciplineSchema.optional(),
+});
+
+export const creneauSchema = z
+  .object({
+    classeId: z.string().min(1, 'Classe manquante.'),
+    matiereId: z.string().min(1, 'Matière manquante.'),
+    enseignantId: z.string().min(1).nullable().optional(),
+    jour: z.coerce
+      .number()
+      .int()
+      .refine((v) => (JOURS_SEMAINE as readonly number[]).includes(v), 'Jour entre 1 (lundi) et 6 (samedi).'),
+    heureDebut: heureSchema,
+    heureFin: heureSchema,
+    salle: z.string().trim().max(40).nullable().optional(),
+  })
+  .refine((v) => v.heureDebut < v.heureFin, {
+    message: 'L’heure de fin doit suivre l’heure de début.',
+    path: ['heureFin'],
+  });
+export type CreneauInput = z.infer<typeof creneauSchema>;
+
+export const emploiDuTempsQuerySchema = z.object({
+  classeId: z.string().min(1).max(60).optional(),
+  enseignantId: z.string().min(1).max(60).optional(),
+});

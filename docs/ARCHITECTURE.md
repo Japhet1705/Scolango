@@ -153,6 +153,55 @@ Le référentiel des formulaires est exposé par `GET /api/referentiel`.
   `notes.verrouiller`). Un texte vide supprime l'appréciation. La route met à jour l'appréciation
   existante pour le même couple (élève, période, matière) plutôt que d'en créer une seconde.
 
+### Vie scolaire — présences, discipline, emploi du temps (P4)
+
+- **Règles pures** (`packages/domain/src/vie-scolaire.ts`) : `jourSemaine` (1 = lundi … 6 = samedi),
+  `nombreJoursOuvres(du, au)` (jours ouvrés lundi–vendredi), `tauxPresence(absences, joursOuvres)`,
+  `compterAssiduite` (absences, justifiées / non justifiées, retards), `joursAbsenceDistincts`,
+  `dureeMinutes`, `plagesSeChevauchent`, `detecterConflitsCreneaux` (conflit de classe,
+  d'enseignant ou de salle) et `trierCreneaux`.
+- **Appel** : `GET /api/presences/appel?classeId=&date=&creneauId=` (personnel uniquement,
+  `personnelVieScolaire`) renvoie la classe, les élèves actifs de l'année avec leur présence
+  enregistrée pour la date et la séance (`creneauId` absent ou nul = appel de la journée),
+  les créneaux du jour (`creneauxJour`), les statistiques (`effectif`, `appeles`, `presents`,
+  `absents`, `retards`, `nonAppeles`) et `peutSaisir`. Un créneau d'une autre classe
+  (`CRENEAU_INVALIDE`) ou d'un autre jour (`CRENEAU_HORS_JOUR`) est refusé en 400.
+  `PUT /api/presences/appel` `{ classeId, date, creneauId?, lignes: [{ eleveId, statut, motif?, justifie? }] }`
+  (`presences.saisir`) enregistre en une transaction des `upsert` sur la clé (élève, date,
+  créneau) : une ligne par élève et par séance, réenregistrer met à jour le statut, le motif et
+  la justification. Un élève hors de la classe active est refusé (`ELEVE_HORS_CLASSE`). L'appel
+  d'une journée et l'appel d'un créneau sont indépendants : enregistrer l'un n'écrase pas l'autre.
+- **Suivi** : `GET /api/presences/suivi?classeId=&periodeId=` agrège par élève les absences
+  (justifiées / non justifiées) et les retards sur la période ou l'année, calcule les jours
+  ouvrés écoulés (`min(aujourd'hui, fin de période)`) et le taux de présence ; la réponse porte
+  `du`, `au`, `joursOuvres`, `statistiques` et les lignes `eleves` triées par absences. La
+  période est bornée par ses dates (ou par l'année scolaire si `periodeId` est absent).
+  `GET /api/presences/eleves/:eleveId?periodeId=` détaille les événements d'un élève (date,
+  statut, motif, justifié, créneau) ; `POST /api/presences/:id/justifier` `{ justifie, motif? }`
+  bascule la justification d'une absence ou d'un retard (audit).
+  `GET /api/presences/mes` renvoie `{ annee, eleves: [...] }` pour les comptes **parent** (tous
+  leurs enfants) et **élève** (lui-même) : compteurs, taux de présence et cinq dernières
+  absences / retards ; les autres rôles reçoivent 403.
+- **Discipline** (`/api/discipline`, lecture `presences.lire`, écriture `presences.saisir`) :
+  `GET ?classeId=&eleveId=&type=&page=&pageSize=` (liste paginée, classe résolue par
+  inscription active de l'année en cours), `POST` (201), `PATCH /:id`, `DELETE /:id`.
+  Champs d'un événement : date, type (`avertissement`, `blame`, `exclusion`, `autre`), motif
+  (3–500 caractères), sanction facultative (200 max), durée en jours (0–60), `saisiPar`
+  (utilisateur). Un **enseignant** ne peut consigner que pour un élève d'une de ses classes et
+  ne peut modifier ou supprimer que les événements qu'il a lui-même saisis (403 sinon) ; le
+  censeur, le surveillant, l'administration et le directeur voient et gèrent tout. Chaque
+  écriture est journalisée (`discipline.creer`, `discipline.modifier`, `discipline.supprimer`).
+- **Emploi du temps** (`/api/emploi-du-temps`, lecture `emploi_du_temps.lire`, écriture
+  `emploi_du_temps.ecrire` pour directeur et admin) : `GET ?classeId=` ou `?enseignantId=`
+  (un élève ne peut lire que l'emploi du temps de sa classe active, sans paramètre) ; la réponse
+  porte `{ classe, enseignant, data }` avec les créneaux triés par jour et heure, enrichis de
+  la matière, de l'enseignant et de la salle. `POST`, `PATCH /:id`, `DELETE /:id` vérifient
+  d'abord l'appartenance à l'école puis, via `verifierConflits` (qui recharge les créneaux de
+  l'école et applique `detecterConflitsCreneaux`), les chevauchements de **classe**, d'**enseignant**
+  et de **salle** → 409 `CONFLIT_EMPLOI_DU_TEMPS` avec le détail (`details.conflits`). Le schéma
+  Zod `creneauSchema` impose jour 1–6, heures `HH:MM` et `heureFin > heureDebut`. La suppression
+  d'un créneau laisse les présences déjà saisies sur ce créneau (rattachées à la journée).
+
 ## Gestion des erreurs
 
 Toutes les erreurs sortent au format :
@@ -174,17 +223,37 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
 - **État serveur** : TanStack Query (`useDashboard`, `useEleves`, `useClasses`, `useClasse`,
   `useMatieres`, `useEleve`, `useUtilisateurs`, `useJournal`, `useEtablissement`,
   `useReferentiel`, `usePeriodes`, `useGrilleNotes`, `useBulletinsClasse`, `useBulletinEleve`,
-  `useMesBulletins`) et mutations avec invalidation (`useCreerClasse`, `useModifierClasse`,
-  `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`, `useChangerStatutEleve`,
-  `useImporterEleves`, `useCreerMatiere`, `useModifierMatiere`, `useSupprimerMatiere`,
-  `useCreerUtilisateur`, `useModifierUtilisateur`, `useReinitialiserMotDePasse`,
-  `useCreerPeriode`, `useModifierPeriode`, `useVerrouillerPeriode`, `useSupprimerPeriode`,
-  `useEnregistrerNotes`, `useImporterNotes`, `useEnregistrerAppreciation`). Les pages
-  sont chargées à la demande (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau de bord).
+  `useMesBulletins`, `useAppel`, `useSuiviPresences`, `usePresenceEleve`, `useMesPresences`,
+  `useDiscipline`, `useEmploiDuTemps`) et mutations avec invalidation (`useCreerClasse`,
+  `useModifierClasse`, `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`,
+  `useChangerStatutEleve`, `useImporterEleves`, `useCreerMatiere`, `useModifierMatiere`,
+  `useSupprimerMatiere`, `useCreerUtilisateur`, `useModifierUtilisateur`,
+  `useReinitialiserMotDePasse`, `useCreerPeriode`, `useModifierPeriode`, `useVerrouillerPeriode`,
+  `useSupprimerPeriode`, `useEnregistrerNotes`, `useImporterNotes`, `useEnregistrerAppreciation`,
+  `useEnregistrerAppel`, `useJustifierPresence`, `useCreerDiscipline`, `useModifierDiscipline`,
+  `useSupprimerDiscipline`, `useCreerCreneau`, `useModifierCreneau`, `useSupprimerCreneau`). Les
+  pages sont chargées à la demande (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau
+  de bord).
 - **Écran Notes & bulletins** (`/notes`) : onglets « Saisie des notes » (grille éditable,
   statistiques en direct, import CSV), « Bulletins & classement » (cartes de synthèse, classement,
   modale de bulletin avec appréciations et PDF) et « Périodes » (`notes.verrouiller`). Les comptes
   parent / élève y voient uniquement leurs bulletins ; « Mon espace » (`/`) leur sert d'accueil.
+- **Écran Présences** (`/presences`) : pour le personnel, trois onglets — « Appel »
+  (`AppelPanel` : classe, date, séance journée ou créneau, boutons Présent / Absent / Retard,
+  motif et case « Justifié » pour les absents et retards, compteurs en direct, « Tout présent »,
+  bannière de confirmation), « Suivi des absences » (`SuiviPresencesPanel` : statistiques,
+  tableau par élève, modale de détail avec Justifier / Déjustifier) et « Discipline »
+  (`DisciplinePanel` : liste filtrable par classe, création / édition / suppression ; un
+  enseignant ne voit les actions que sur ses propres événements). Les comptes parent et élève
+  voient `MesPresencesPanel` à la place (cartes par enfant : taux de présence, jours de classe,
+  absences justifiées ou non, retards, dernières absences). « Mon espace » (`/`) ajoute une
+  section « Assiduité » sous les bulletins.
+- **Écran Emploi du temps** (`/emploi-du-temps`) : grille lundi–samedi par classe ou par
+  enseignant (sélecteur segmenté, choix limité à la classe de l'élève pour ce rôle), cartes de
+  cours (horaire, matière, enseignant ou classe, salle) avec actions modifier / supprimer pour
+  `emploi_du_temps.ecrire`, formulaire de créneau (classe, matière, enseignant pré-rempli depuis
+  la matière, jour, heures, salle) affichant en tête de formulaire les conflits renvoyés par
+  l'API. Un parent n'a pas accès à l'écran (403 API, entrée absente du menu).
 - **Design system** : tokens CSS (`--paper`, `--surface`, `--ink`, `--accent`…) exposés à
   Tailwind 4 via `@theme inline`, thème clair par défaut + thème sombre (`data-theme="dark"`),
   primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, BadgeMoyenne, Avatar,

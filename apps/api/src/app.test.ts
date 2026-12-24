@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
-import { arrondi2 } from '@scolango/domain';
+import { arrondi2, nombreJoursOuvres } from '@scolango/domain';
 import { createPrismaClient, type PrismaClient } from '@scolango/db';
 import { buildApp } from './app.js';
 import { env } from './env.js';
@@ -1944,6 +1944,900 @@ describe('Phase 3 : périodes, notes, bulletins PDF et appréciations', () => {
       expect(b2.eleve.matieres.find((m) => m.classeMatiereId === ctx.cm.id)?.appreciation).toBeNull();
     } finally {
       await prisma.appreciation.deleteMany({ where: { eleveId: eleve.id, periodeId: ctx.p2.id } });
+    }
+  });
+});
+
+describe('Phase 4 : présences, discipline et emploi du temps', () => {
+  const DATE_APPEL = '2026-03-10'; // mardi
+  const DATE_DIMANCHE = '2026-03-08';
+  const dateOu = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
+
+  async function contexteClasse(nom = '6e A') {
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom, anneeScolaire: { active: true } },
+      select: {
+        id: true,
+        nom: true,
+        anneeScolaireId: true,
+        ecoleId: true,
+        classeMatieres: {
+          orderBy: { ordre: 'asc' },
+          select: {
+            matiereId: true,
+            enseignantId: true,
+            matiere: { select: { code: true } },
+          },
+        },
+      },
+    });
+    const inscriptions = await prisma.inscription.findMany({
+      where: {
+        ecoleId: classe.ecoleId,
+        classeId: classe.id,
+        anneeScolaireId: classe.anneeScolaireId,
+        statut: 'actif',
+      },
+      orderBy: [{ eleve: { nom: 'asc' } }, { eleve: { prenom: 'asc' } }],
+      select: { eleveId: true, eleve: { select: { id: true, nom: true, prenom: true, matricule: true } } },
+    });
+    return { classe, eleves: inscriptions.map((i) => i.eleve) };
+  }
+
+  it('expose la grille d’appel d’une classe pour une date (journée et créneau)', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const ctx = await contexteClasse('6e A');
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_APPEL}`,
+      headers: auth(admin),
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      classe: { id: string; nom: string; effectif: number };
+      date: string;
+      jour: number;
+      jourOuvre: boolean;
+      creneau: { id: string } | null;
+      creneauxJour: Array<{ id: string; heureDebut: string; heureFin: string; matiere: { code: string } }>;
+      eleves: Array<{ id: string; statut: string | null; presenceId: string | null }>;
+      statistiques: Record<string, number>;
+      peutSaisir: boolean;
+    };
+    expect(body.date).toBe(DATE_APPEL);
+    expect(body.jour).toBe(2);
+    expect(body.jourOuvre).toBe(true);
+    expect(body.creneau).toBeNull();
+    expect(body.eleves).toHaveLength(8);
+    expect(body.eleves.every((e) => e.statut === null && e.presenceId === null)).toBe(true);
+    expect(body.creneauxJour).toHaveLength(4);
+    expect(body.creneauxJour[0]).toMatchObject({ heureDebut: '07:30', heureFin: '09:30' });
+    expect(body.statistiques).toMatchObject({
+      effectif: 8,
+      appeles: 0,
+      presents: 0,
+      absents: 0,
+      retards: 0,
+      nonAppeles: 8,
+    });
+    expect(body.peutSaisir).toBe(true);
+
+    const creneau = body.creneauxJour[0]!;
+    const avecCreneau = await app.inject({
+      method: 'GET',
+      url: `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_APPEL}&creneauId=${creneau.id}`,
+      headers: auth(admin),
+    });
+    expect(avecCreneau.statusCode).toBe(200);
+    expect((avecCreneau.json() as { creneau: { id: string; matiere: { code: string } } }).creneau).toMatchObject({
+      id: creneau.id,
+      matiere: { code: creneau.matiere.code },
+    });
+
+    const dimanche = await app.inject({
+      method: 'GET',
+      url: `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_DIMANCHE}`,
+      headers: auth(admin),
+    });
+    const dim = dimanche.json() as { jour: number; jourOuvre: boolean; creneauxJour: unknown[] };
+    expect(dim.jour).toBe(7);
+    expect(dim.jourOuvre).toBe(false);
+    expect(dim.creneauxJour).toHaveLength(0);
+
+    const directeur = await jeton('directeur@le-phare.ci');
+    const vuDirecteur = await app.inject({
+      method: 'GET',
+      url: `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_APPEL}`,
+      headers: auth(directeur),
+    });
+    expect(vuDirecteur.statusCode).toBe(200);
+    expect((vuDirecteur.json() as { peutSaisir: boolean }).peutSaisir).toBe(false);
+
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const refusSecretaire = await app.inject({
+      method: 'GET',
+      url: `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_APPEL}`,
+      headers: auth(secretaire),
+    });
+    expect(refusSecretaire.statusCode).toBe(403);
+
+    const parent = await jeton('parent1@le-phare.ci');
+    const refusParent = await app.inject({
+      method: 'GET',
+      url: `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_APPEL}`,
+      headers: auth(parent),
+    });
+    expect(refusParent.statusCode).toBe(403);
+  });
+
+  it('enregistre l’appel, justifie une absence et isole journée et créneau', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const ctx = await contexteClasse('6e A');
+    const autre = await contexteClasse('5e B');
+    const [e1, e2] = ctx.eleves;
+
+    const lireGrille = async (creneauId?: string) => {
+      const url =
+        `/api/presences/appel?classeId=${ctx.classe.id}&date=${DATE_APPEL}` +
+        (creneauId ? `&creneauId=${creneauId}` : '');
+      const reponse = await app.inject({ method: 'GET', url, headers: auth(admin) });
+      expect(reponse.statusCode).toBe(200);
+      return reponse.json() as {
+        creneauxJour: Array<{ id: string }>;
+        eleves: Array<{ id: string; statut: string | null; motif: string | null; justifie: boolean; presenceId: string | null }>;
+        statistiques: Record<string, number>;
+      };
+    };
+
+    try {
+      const refusSec = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(secretaire),
+        payload: { classeId: ctx.classe.id, date: DATE_APPEL, lignes: [{ eleveId: e1!.id, statut: 'present' }] },
+      });
+      expect(refusSec.statusCode).toBe(403);
+      const refusParent = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(parent),
+        payload: { classeId: ctx.classe.id, date: DATE_APPEL, lignes: [{ eleveId: e1!.id, statut: 'present' }] },
+      });
+      expect(refusParent.statusCode).toBe(403);
+
+      const lignes = ctx.eleves.map((eleve, index) =>
+        index === 0
+          ? { eleveId: eleve.id, statut: 'absent', motif: 'Maladie', justifie: true }
+          : index === 1
+            ? { eleveId: eleve.id, statut: 'retard', motif: 'Transport' }
+            : { eleveId: eleve.id, statut: 'present' },
+      );
+      const enreg = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: { classeId: ctx.classe.id, date: DATE_APPEL, lignes },
+      });
+      expect(enreg.statusCode).toBe(200);
+      expect(enreg.json()).toMatchObject({
+        ok: true,
+        enregistres: 8,
+        statistiques: { presents: 6, absents: 1, retards: 1 },
+      });
+
+      const g1 = await lireGrille();
+      expect(g1.statistiques).toMatchObject({
+        effectif: 8,
+        appeles: 8,
+        presents: 6,
+        absents: 1,
+        retards: 1,
+        nonAppeles: 0,
+      });
+      const ligne1 = g1.eleves.find((e) => e.id === e1!.id)!;
+      expect(ligne1).toMatchObject({ statut: 'absent', motif: 'Maladie', justifie: true });
+      expect(ligne1.presenceId).toBeTruthy();
+      expect(g1.eleves.find((e) => e.id === e2!.id)).toMatchObject({
+        statut: 'retard',
+        motif: 'Transport',
+        justifie: false,
+      });
+
+      // Mise à jour en place : présent → motif et justification remis à zéro
+      const maj = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: {
+          classeId: ctx.classe.id,
+          date: DATE_APPEL,
+          lignes: [{ eleveId: e1!.id, statut: 'present', motif: 'oubli', justifie: true }],
+        },
+      });
+      expect(maj.statusCode).toBe(200);
+      const g2 = await lireGrille();
+      const ligne1Maj = g2.eleves.find((e) => e.id === e1!.id)!;
+      expect(ligne1Maj).toMatchObject({ statut: 'present', motif: null, justifie: false });
+      expect(ligne1Maj.presenceId).toBe(ligne1.presenceId);
+
+      // Justification d'un retard, refus sur une présence
+      const retardId = g2.eleves.find((e) => e.id === e2!.id)!.presenceId!;
+      const just = await app.inject({
+        method: 'POST',
+        url: `/api/presences/${retardId}/justifier`,
+        headers: auth(prof),
+        payload: { justifie: true, motif: 'Bus en panne' },
+      });
+      expect(just.statusCode).toBe(200);
+      expect(just.json()).toMatchObject({ justifie: true, motif: 'Bus en panne' });
+      const refusPresent = await app.inject({
+        method: 'POST',
+        url: `/api/presences/${ligne1Maj.presenceId}/justifier`,
+        headers: auth(prof),
+        payload: { justifie: true },
+      });
+      expect(refusPresent.statusCode).toBe(400);
+      expect(refusPresent.json()).toMatchObject({ error: { code: 'STATUT_INVALIDE' } });
+
+      // Appel par créneau : isolé de l'appel « journée »
+      const creneau = g2.creneauxJour[0]!;
+      const enregCreneau = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: {
+          classeId: ctx.classe.id,
+          date: DATE_APPEL,
+          creneauId: creneau.id,
+          lignes: [
+            { eleveId: e1!.id, statut: 'absent', motif: 'Cours manqué' },
+            { eleveId: e2!.id, statut: 'present' },
+          ],
+        },
+      });
+      expect(enregCreneau.statusCode).toBe(200);
+      const gCreneau = await lireGrille(creneau.id);
+      expect(gCreneau.eleves.find((e) => e.id === e1!.id)).toMatchObject({
+        statut: 'absent',
+        motif: 'Cours manqué',
+      });
+      const gJour = await lireGrille();
+      expect(gJour.eleves.find((e) => e.id === e1!.id)?.statut).toBe('present');
+
+      // Créneau d'une autre classe → refus
+      const creneauAutre = await prisma.creneau.findFirstOrThrow({
+        where: { classeId: autre.classe.id },
+        select: { id: true },
+      });
+      const horsClasse = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: {
+          classeId: ctx.classe.id,
+          date: DATE_APPEL,
+          creneauId: creneauAutre.id,
+          lignes: [{ eleveId: e1!.id, statut: 'present' }],
+        },
+      });
+      expect(horsClasse.statusCode).toBe(400);
+      expect(horsClasse.json()).toMatchObject({ error: { code: 'CRENEAU_INVALIDE' } });
+
+      // Créneau de la classe un autre jour → refus
+      const creneauLundi = await prisma.creneau.findFirstOrThrow({
+        where: { classeId: ctx.classe.id, jour: 1 },
+        select: { id: true },
+      });
+      const horsJour = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: {
+          classeId: ctx.classe.id,
+          date: DATE_APPEL,
+          creneauId: creneauLundi.id,
+          lignes: [{ eleveId: e1!.id, statut: 'present' }],
+        },
+      });
+      expect(horsJour.statusCode).toBe(400);
+      expect(horsJour.json()).toMatchObject({ error: { code: 'CRENEAU_HORS_JOUR' } });
+
+      // Élève hors classe et doublon
+      const eleveAutre = autre.eleves[0]!;
+      const horsClasseEleve = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: {
+          classeId: ctx.classe.id,
+          date: DATE_APPEL,
+          lignes: [{ eleveId: eleveAutre.id, statut: 'present' }],
+        },
+      });
+      expect(horsClasseEleve.statusCode).toBe(400);
+      expect(horsClasseEleve.json()).toMatchObject({ error: { code: 'ELEVE_HORS_CLASSE' } });
+      const doublon = await app.inject({
+        method: 'PUT',
+        url: '/api/presences/appel',
+        headers: auth(prof),
+        payload: {
+          classeId: ctx.classe.id,
+          date: DATE_APPEL,
+          lignes: [
+            { eleveId: e1!.id, statut: 'present' },
+            { eleveId: e1!.id, statut: 'absent' },
+          ],
+        },
+      });
+      expect(doublon.statusCode).toBe(400);
+      expect(doublon.json()).toMatchObject({ error: { code: 'DOUBLON' } });
+    } finally {
+      await prisma.presence.deleteMany({ where: { date: dateOu(DATE_APPEL) } });
+    }
+  });
+
+  it('suit les absences d’une classe et d’un élève, avec les droits parent / élève', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const parent1 = await jeton('parent1@le-phare.ci');
+    const parent2 = await jeton('parent2@le-phare.ci');
+    const eleve1 = await jeton('eleve1@le-phare.ci');
+    const censeur = await jeton('censeur@le-phare.ci');
+    const ctx5 = await contexteClasse('5e B');
+    const p1 = await prisma.periode.findFirstOrThrow({
+      where: { anneeScolaire: { active: true }, ordre: 1 },
+      select: { id: true, nom: true, dateDebut: true, dateFin: true },
+    });
+    const p3 = await prisma.periode.findFirstOrThrow({
+      where: { anneeScolaire: { active: true }, ordre: 3 },
+      select: { id: true },
+    });
+
+    const suivi = await app.inject({
+      method: 'GET',
+      url: `/api/presences/suivi?classeId=${ctx5.classe.id}&periodeId=${p1.id}`,
+      headers: auth(admin),
+    });
+    expect(suivi.statusCode).toBe(200);
+    const s = suivi.json() as {
+      joursOuvres: number;
+      eleves: Array<{ eleveId: string; absences: number; absencesJustifiees: number; retards: number; tauxPresence: number | null }>;
+      statistiques: { effectif: number; absences: number; absencesJustifiees: number; absencesNonJustifiees: number; retards: number; tauxPresence: number | null };
+      periode: { nom: string } | null;
+    };
+    expect(s.periode?.nom).toBe('1er trimestre');
+    expect(s.joursOuvres).toBe(nombreJoursOuvres('2025-10-01', '2025-12-19'));
+    expect(s.eleves).toHaveLength(8);
+    expect(s.statistiques).toMatchObject({ effectif: 8, absences: 3, retards: 3 });
+    expect(s.eleves.reduce((total, e) => total + e.absences, 0)).toBe(s.statistiques.absences);
+    expect(s.eleves.reduce((total, e) => total + e.retards, 0)).toBe(s.statistiques.retards);
+    expect(s.eleves.every((e, i) => i === 0 || (s.eleves[i - 1]?.absences ?? 0) >= e.absences)).toBe(true);
+    for (const e of s.eleves) {
+      expect(e.absencesJustifiees + (e.absences - e.absencesJustifiees)).toBe(e.absences);
+      expect(e.tauxPresence).not.toBeNull();
+      expect(e.tauxPresence ?? -1).toBeGreaterThanOrEqual(0);
+      expect(e.tauxPresence ?? 101).toBeLessThanOrEqual(100);
+    }
+    expect(s.statistiques.tauxPresence).not.toBeNull();
+    expect(s.statistiques.absencesNonJustifiees).toBe(s.statistiques.absences - s.statistiques.absencesJustifiees);
+
+    const vide = await app.inject({
+      method: 'GET',
+      url: `/api/presences/suivi?classeId=${ctx5.classe.id}&periodeId=${p3.id}`,
+      headers: auth(admin),
+    });
+    expect(vide.statusCode).toBe(200);
+    expect((vide.json() as { statistiques: Record<string, number> }).statistiques).toMatchObject({
+      absences: 0,
+      retards: 0,
+      tauxPresence: 100,
+    });
+
+    const suiviParent = await app.inject({
+      method: 'GET',
+      url: `/api/presences/suivi?classeId=${ctx5.classe.id}`,
+      headers: auth(parent1),
+    });
+    expect(suiviParent.statusCode).toBe(403);
+
+    // Espace parent 2 : Aïcha Diallo (2nde C) a deux absences justifiées au 1er trimestre
+    const mes2 = await app.inject({ method: 'GET', url: '/api/presences/mes', headers: auth(parent2) });
+    expect(mes2.statusCode).toBe(200);
+    const m2 = mes2.json() as {
+      annee: { libelle: string };
+      eleves: Array<{
+        id: string;
+        absences: number;
+        absencesJustifiees: number;
+        absencesNonJustifiees: number;
+        retards: number;
+        tauxPresence: number | null;
+        dernieres: Array<{ date: string; statut: string; justifie: boolean }>;
+      }>;
+    };
+    expect(m2.annee.libelle).toBeTruthy();
+    expect(m2.eleves).toHaveLength(1);
+    const aicha = m2.eleves[0]!;
+    expect(aicha).toMatchObject({
+      absences: 2,
+      absencesJustifiees: 2,
+      absencesNonJustifiees: 0,
+      retards: 0,
+    });
+    expect(aicha.tauxPresence).not.toBeNull();
+    expect(aicha.dernieres).toHaveLength(2);
+    expect(aicha.dernieres[0]).toMatchObject({ statut: 'absent', justifie: true });
+
+    const dossier = await app.inject({
+      method: 'GET',
+      url: `/api/presences/eleves/${aicha.id}?periodeId=${p1.id}`,
+      headers: auth(parent2),
+    });
+    expect(dossier.statusCode).toBe(200);
+    const d = dossier.json() as {
+      eleve: { id: string };
+      periode: { nom: string };
+      resume: { absences: number; absencesJustifiees: number; retards: number; joursOuvres: number; tauxPresence: number | null };
+      evenements: Array<{ id: string; date: string; statut: string; justifie: boolean }>;
+    };
+    expect(d.eleve.id).toBe(aicha.id);
+    expect(d.periode.nom).toBe('1er trimestre');
+    expect(d.resume).toMatchObject({ absences: 2, absencesJustifiees: 2, retards: 0 });
+    expect(d.evenements).toHaveLength(2);
+    expect(d.evenements[0]!.date >= d.evenements[1]!.date).toBe(true);
+
+    // Cloisonnement : parent1 (Aya) et élève1 ne voient pas Aïcha ; l'admin n'utilise pas /mes
+    const refusParent1 = await app.inject({
+      method: 'GET',
+      url: `/api/presences/eleves/${aicha.id}`,
+      headers: auth(parent1),
+    });
+    expect(refusParent1.statusCode).toBe(403);
+    const mesEleve = await app.inject({ method: 'GET', url: '/api/presences/mes', headers: auth(eleve1) });
+    expect(mesEleve.statusCode).toBe(200);
+    const me = mesEleve.json() as { eleves: Array<{ id: string }> };
+    expect(me.eleves).toHaveLength(1);
+    const propre = await app.inject({
+      method: 'GET',
+      url: `/api/presences/eleves/${me.eleves[0]!.id}`,
+      headers: auth(eleve1),
+    });
+    expect(propre.statusCode).toBe(200);
+    const interdit = await app.inject({
+      method: 'GET',
+      url: `/api/presences/eleves/${aicha.id}`,
+      headers: auth(eleve1),
+    });
+    expect(interdit.statusCode).toBe(403);
+    const adminMes = await app.inject({ method: 'GET', url: '/api/presences/mes', headers: auth(admin) });
+    expect(adminMes.statusCode).toBe(403);
+
+    // Justification : parent refusé, censeur autorisé (puis remise en état)
+    const presenceId = d.evenements[0]!.id;
+    const parentJustifie = await app.inject({
+      method: 'POST',
+      url: `/api/presences/${presenceId}/justifier`,
+      headers: auth(parent2),
+      payload: { justifie: false },
+    });
+    expect(parentJustifie.statusCode).toBe(403);
+    const dej = await app.inject({
+      method: 'POST',
+      url: `/api/presences/${presenceId}/justifier`,
+      headers: auth(censeur),
+      payload: { justifie: false },
+    });
+    expect(dej.statusCode).toBe(200);
+    const check = await app.inject({
+      method: 'GET',
+      url: `/api/presences/eleves/${aicha.id}?periodeId=${p1.id}`,
+      headers: auth(parent2),
+    });
+    expect((check.json() as { resume: Record<string, number> }).resume).toMatchObject({
+      absences: 2,
+      absencesJustifiees: 1,
+      absencesNonJustifiees: 1,
+    });
+    const rej = await app.inject({
+      method: 'POST',
+      url: `/api/presences/${presenceId}/justifier`,
+      headers: auth(censeur),
+      payload: { justifie: true },
+    });
+    expect(rej.statusCode).toBe(200);
+  });
+
+  it('gère la discipline : création, liste paginée, modification, suppression et droits', async () => {
+    const censeur = await jeton('censeur@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const ctx5 = await contexteClasse('5e B');
+    const ctx6 = await contexteClasse('6e A');
+    const eleve = ctx5.eleves[2]!;
+
+    const liste = await app.inject({
+      method: 'GET',
+      url: `/api/discipline?classeId=${ctx5.classe.id}`,
+      headers: auth(censeur),
+    });
+    expect(liste.statusCode).toBe(200);
+    const l = liste.json() as {
+      data: Array<{ id: string; type: string; eleve: { classe: { nom: string } | null } }>;
+      pagination: { total: number; page: number; pageSize: number; totalPages: number };
+    };
+    expect(l.pagination.total).toBeGreaterThanOrEqual(1);
+    expect(l.data.every((e) => e.eleve.classe?.nom === '5e B')).toBe(true);
+    expect(l.data.some((e) => e.type === 'avertissement')).toBe(true);
+
+    const refusParent = await app.inject({ method: 'GET', url: '/api/discipline', headers: auth(parent) });
+    expect(refusParent.statusCode).toBe(403);
+
+    let eventId: string | null = null;
+    try {
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/discipline',
+        headers: auth(censeur),
+        payload: {
+          eleveId: eleve.id,
+          date: '2026-03-12',
+          type: 'blame',
+          motif: 'Bavardage répété en cours',
+          sanction: 'Travail supplémentaire',
+        },
+      });
+      expect(creation.statusCode).toBe(201);
+      const evt = creation.json() as {
+        id: string;
+        date: string;
+        type: string;
+        motif: string;
+        sanction: string | null;
+        saisiPar: string | null;
+        eleve: { id: string; classe: { nom: string } | null };
+      };
+      eventId = evt.id;
+      expect(evt).toMatchObject({
+        type: 'blame',
+        motif: 'Bavardage répété en cours',
+        sanction: 'Travail supplémentaire',
+        date: '2026-03-12',
+      });
+      expect(evt.eleve.id).toBe(eleve.id);
+      expect(evt.saisiPar).toContain('Ismaël');
+
+      const parEleve = await app.inject({
+        method: 'GET',
+        url: `/api/discipline?eleveId=${eleve.id}`,
+        headers: auth(censeur),
+      });
+      expect((parEleve.json() as { data: Array<{ id: string }> }).data.some((e) => e.id === eventId)).toBe(true);
+
+      // Enseignant : création pour un élève de sa classe, mais pas de modification de l'événement d'un autre
+      const parProf = await app.inject({
+        method: 'POST',
+        url: '/api/discipline',
+        headers: auth(prof),
+        payload: { eleveId: ctx6.eleves[0]!.id, date: '2026-03-12', type: 'autre', motif: 'Retard non justifié' },
+      });
+      expect(parProf.statusCode).toBe(201);
+      const evtProfId = (parProf.json() as { id: string }).id;
+      const modifAutre = await app.inject({
+        method: 'PATCH',
+        url: `/api/discipline/${eventId}`,
+        headers: auth(prof),
+        payload: { motif: 'Tentative de modification' },
+      });
+      expect(modifAutre.statusCode).toBe(403);
+      const supprAutre = await app.inject({
+        method: 'DELETE',
+        url: `/api/discipline/${eventId}`,
+        headers: auth(prof),
+      });
+      expect(supprAutre.statusCode).toBe(403);
+      const modifSien = await app.inject({
+        method: 'PATCH',
+        url: `/api/discipline/${evtProfId}`,
+        headers: auth(prof),
+        payload: { sanction: 'Avertissement oral' },
+      });
+      expect(modifSien.statusCode).toBe(200);
+      expect((modifSien.json() as { sanction: string | null }).sanction).toBe('Avertissement oral');
+      const supprSien = await app.inject({
+        method: 'DELETE',
+        url: `/api/discipline/${evtProfId}`,
+        headers: auth(prof),
+      });
+      expect(supprSien.statusCode).toBe(200);
+
+      // Parent refusé à la création ; validation des entrées
+      const creationParent = await app.inject({
+        method: 'POST',
+        url: '/api/discipline',
+        headers: auth(parent),
+        payload: { eleveId: eleve.id, date: '2026-03-12', type: 'autre', motif: 'Test parent' },
+      });
+      expect(creationParent.statusCode).toBe(403);
+      const invalide = await app.inject({
+        method: 'POST',
+        url: '/api/discipline',
+        headers: auth(censeur),
+        payload: { eleveId: eleve.id, date: '2026-03-12', type: 'inconnu', motif: 'x' },
+      });
+      expect(invalide.statusCode).toBe(400);
+      expect(invalide.json()).toMatchObject({ error: { code: 'VALIDATION' } });
+
+      // Modification par le censeur puis suppression
+      const maj = await app.inject({
+        method: 'PATCH',
+        url: `/api/discipline/${eventId}`,
+        headers: auth(censeur),
+        payload: { type: 'exclusion', dureeJours: 2, sanction: 'Exclusion temporaire de 2 jours' },
+      });
+      expect(maj.statusCode).toBe(200);
+      expect(maj.json()).toMatchObject({ type: 'exclusion', dureeJours: 2 });
+      const suppr = await app.inject({
+        method: 'DELETE',
+        url: `/api/discipline/${eventId}`,
+        headers: auth(censeur),
+      });
+      expect(suppr.statusCode).toBe(200);
+      const apres = await app.inject({
+        method: 'GET',
+        url: `/api/discipline?eleveId=${eleve.id}`,
+        headers: auth(censeur),
+      });
+      expect((apres.json() as { data: Array<{ id: string }> }).data.some((e) => e.id === evt.id)).toBe(false);
+      eventId = null;
+    } finally {
+      if (eventId) await prisma.evenementDiscipline.deleteMany({ where: { id: eventId } });
+      await prisma.evenementDiscipline.deleteMany({
+        where: { motif: 'Retard non justifié', date: dateOu('2026-03-12') },
+      });
+    }
+  });
+
+  it('gère l’emploi du temps : lecture, conflits classe / enseignant / salle et CRUD', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const directeur = await jeton('directeur@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const eleve1 = await jeton('eleve1@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const ctx6 = await contexteClasse('6e A');
+    const ctx5 = await contexteClasse('5e B');
+    const profUser = await prisma.utilisateur.findFirstOrThrow({
+      where: { email: 'prof.maths@le-phare.ci' },
+      select: { id: true },
+    });
+
+    const grille = await app.inject({
+      method: 'GET',
+      url: `/api/emploi-du-temps?classeId=${ctx6.classe.id}`,
+      headers: auth(admin),
+    });
+    expect(grille.statusCode).toBe(200);
+    const gg = grille.json() as {
+      classe: { id: string; nom: string };
+      data: Array<{ id: string; jour: number; heureDebut: string; heureFin: string; matiere: { id: string }; enseignant: { id: string } | null }>;
+    };
+    expect(gg.classe.nom).toBe('6e A');
+    expect(gg.data.length).toBeGreaterThanOrEqual(10);
+    expect(
+      gg.data.every(
+        (c, i) =>
+          i === 0 ||
+          (gg.data[i - 1]!.jour < c.jour ||
+            (gg.data[i - 1]!.jour === c.jour && gg.data[i - 1]!.heureDebut <= c.heureDebut)),
+      ),
+    ).toBe(true);
+
+    const sansParam = await app.inject({ method: 'GET', url: '/api/emploi-du-temps', headers: auth(admin) });
+    expect(sansParam.statusCode).toBe(400);
+    expect(sansParam.json()).toMatchObject({ error: { code: 'PARAMETRE_MANQUANT' } });
+
+    const grilleProf = await app.inject({
+      method: 'GET',
+      url: `/api/emploi-du-temps?enseignantId=${profUser.id}`,
+      headers: auth(admin),
+    });
+    expect(grilleProf.statusCode).toBe(200);
+    const gp = grilleProf.json() as { enseignant: { id: string }; data: Array<{ enseignant: { id: string } | null }> };
+    expect(gp.enseignant.id).toBe(profUser.id);
+    expect(gp.data.length).toBeGreaterThan(0);
+    expect(gp.data.every((c) => c.enseignant?.id === profUser.id)).toBe(true);
+
+    // Élève : uniquement sa classe ; parent : pas de permission ; enseignant : lecture seule
+    const eleveGrille = await app.inject({ method: 'GET', url: '/api/emploi-du-temps', headers: auth(eleve1) });
+    expect(eleveGrille.statusCode).toBe(200);
+    expect((eleveGrille.json() as { classe: { id: string } }).classe.id).toBe(ctx6.classe.id);
+    const eleveAutre = await app.inject({
+      method: 'GET',
+      url: `/api/emploi-du-temps?classeId=${ctx5.classe.id}`,
+      headers: auth(eleve1),
+    });
+    expect(eleveAutre.statusCode).toBe(403);
+    const grilleParent = await app.inject({
+      method: 'GET',
+      url: `/api/emploi-du-temps?classeId=${ctx6.classe.id}`,
+      headers: auth(parent),
+    });
+    expect(grilleParent.statusCode).toBe(403);
+
+    const mat6 = ctx6.classe.classeMatieres[0]!.matiereId;
+    const refusProf = await app.inject({
+      method: 'POST',
+      url: '/api/emploi-du-temps',
+      headers: auth(prof),
+      payload: { classeId: ctx6.classe.id, matiereId: mat6, jour: 6, heureDebut: '08:00', heureFin: '10:00' },
+    });
+    expect(refusProf.statusCode).toBe(403);
+
+    let creeId: string | null = null;
+    let matiereOrphelineId: string | null = null;
+    try {
+      // Conflit de classe : mardi 07:30-09:00 (un cours occupe déjà 07:30-09:30 en 6e A)
+      const conflit = await app.inject({
+        method: 'POST',
+        url: '/api/emploi-du-temps',
+        headers: auth(directeur),
+        payload: { classeId: ctx6.classe.id, matiereId: mat6, jour: 2, heureDebut: '07:30', heureFin: '09:00' },
+      });
+      expect(conflit.statusCode).toBe(409);
+      expect(conflit.json()).toMatchObject({ error: { code: 'CONFLIT_HORAIRE' } });
+      const detailsConflit = (conflit.json() as { error: { details: Array<{ type: string }> } }).error.details;
+      expect(detailsConflit.some((d) => d.type === 'classe')).toBe(true);
+
+      // Créneau libre : samedi 08:00-10:00 en 6e A
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/emploi-du-temps',
+        headers: auth(directeur),
+        payload: {
+          classeId: ctx6.classe.id,
+          matiereId: mat6,
+          jour: 6,
+          heureDebut: '08:00',
+          heureFin: '10:00',
+          salle: 'Salle 201',
+        },
+      });
+      expect(creation.statusCode).toBe(201);
+      const cree = creation.json() as {
+        id: string;
+        jour: number;
+        heureDebut: string;
+        heureFin: string;
+        salle: string | null;
+        classe: { id: string };
+        enseignant: { id: string } | null;
+      };
+      creeId = cree.id;
+      expect(cree).toMatchObject({ jour: 6, heureDebut: '08:00', heureFin: '10:00', salle: 'Salle 201' });
+      expect(cree.classe.id).toBe(ctx6.classe.id);
+      const cm6 = ctx6.classe.classeMatieres.find((cm) => cm.matiereId === mat6);
+      expect(cree.enseignant?.id ?? null).toBe(cm6?.enseignantId ?? null);
+
+      // Conflit de salle : autre classe, même créneau, même salle (casse différente)
+      const mat5 = ctx5.classe.classeMatieres.find((cm) => cm.enseignantId !== (cm6?.enseignantId ?? null))?.matiereId ?? ctx5.classe.classeMatieres[0]!.matiereId;
+      const conflitSalle = await app.inject({
+        method: 'POST',
+        url: '/api/emploi-du-temps',
+        headers: auth(admin),
+        payload: {
+          classeId: ctx5.classe.id,
+          matiereId: mat5,
+          jour: 6,
+          heureDebut: '09:00',
+          heureFin: '11:00',
+          salle: 'salle 201',
+        },
+      });
+      expect(conflitSalle.statusCode).toBe(409);
+      expect(
+        (conflitSalle.json() as { error: { details: Array<{ type: string }> } }).error.details.some(
+          (d) => d.type === 'salle',
+        ),
+      ).toBe(true);
+
+      // Conflit d'enseignant : prof.maths a déjà cours le lundi 07:30-09:30 en 6e A
+      const conflitProf = await app.inject({
+        method: 'POST',
+        url: '/api/emploi-du-temps',
+        headers: auth(admin),
+        payload: {
+          classeId: ctx5.classe.id,
+          matiereId: mat5,
+          enseignantId: profUser.id,
+          jour: 1,
+          heureDebut: '08:00',
+          heureFin: '09:00',
+          salle: 'Salle 305',
+        },
+      });
+      expect(conflitProf.statusCode).toBe(409);
+      expect(
+        (conflitProf.json() as { error: { details: Array<{ type: string }> } }).error.details.some(
+          (d) => d.type === 'enseignant',
+        ),
+      ).toBe(true);
+
+      // Matière non enseignée dans la classe
+      const ecole = await prisma.ecole.findFirstOrThrow({ select: { id: true } });
+      const orpheline = await prisma.matiere.create({
+        data: { ecoleId: ecole.id, code: 'TSTP4', nom: 'Atelier hors classe' },
+        select: { id: true },
+      });
+      matiereOrphelineId = orpheline.id;
+      const horsClasse = await app.inject({
+        method: 'POST',
+        url: '/api/emploi-du-temps',
+        headers: auth(admin),
+        payload: { classeId: ctx6.classe.id, matiereId: orpheline.id, jour: 6, heureDebut: '14:00', heureFin: '15:00' },
+      });
+      expect(horsClasse.statusCode).toBe(400);
+      expect(horsClasse.json()).toMatchObject({ error: { code: 'MATIERE_HORS_CLASSE' } });
+
+      // Validation des horaires
+      const invalide = await app.inject({
+        method: 'POST',
+        url: '/api/emploi-du-temps',
+        headers: auth(admin),
+        payload: { classeId: ctx6.classe.id, matiereId: mat6, jour: 6, heureDebut: '10:00', heureFin: '09:00' },
+      });
+      expect(invalide.statusCode).toBe(400);
+      expect(invalide.json()).toMatchObject({ error: { code: 'VALIDATION' } });
+
+      // Modification : déplacement le samedi 10:00-12:00, salle 202 (sans conflit, soi-même ignoré)
+      const maj = await app.inject({
+        method: 'PATCH',
+        url: `/api/emploi-du-temps/${creeId}`,
+        headers: auth(directeur),
+        payload: {
+          classeId: ctx6.classe.id,
+          matiereId: mat6,
+          jour: 6,
+          heureDebut: '10:00',
+          heureFin: '12:00',
+          salle: 'Salle 202',
+        },
+      });
+      expect(maj.statusCode).toBe(200);
+      expect(maj.json()).toMatchObject({ heureDebut: '10:00', heureFin: '12:00', salle: 'Salle 202' });
+      const meme = await app.inject({
+        method: 'PATCH',
+        url: `/api/emploi-du-temps/${creeId}`,
+        headers: auth(directeur),
+        payload: {
+          classeId: ctx6.classe.id,
+          matiereId: mat6,
+          jour: 6,
+          heureDebut: '10:00',
+          heureFin: '12:00',
+          salle: 'Salle 202',
+        },
+      });
+      expect(meme.statusCode).toBe(200);
+
+      // Suppression
+      const suppr = await app.inject({
+        method: 'DELETE',
+        url: `/api/emploi-du-temps/${creeId}`,
+        headers: auth(directeur),
+      });
+      expect(suppr.statusCode).toBe(200);
+      const apres = await app.inject({
+        method: 'GET',
+        url: `/api/emploi-du-temps?classeId=${ctx6.classe.id}`,
+        headers: auth(admin),
+      });
+      expect((apres.json() as { data: Array<{ id: string }> }).data.some((c) => c.id === cree.id)).toBe(false);
+      creeId = null;
+    } finally {
+      if (creeId) await prisma.creneau.deleteMany({ where: { id: creeId } });
+      if (matiereOrphelineId) await prisma.matiere.deleteMany({ where: { id: matiereOrphelineId } });
     }
   });
 });
