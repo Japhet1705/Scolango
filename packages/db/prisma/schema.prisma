@@ -134,6 +134,7 @@ model Ecole {
   journalAudit         JournalAudit[]
   piecesJointes        PieceJointe[]
   sequences            Sequence[]
+  appreciations       Appreciation[]
 }
 
 // ─── Comptes et sessions ────────────────────────────────────────────────────
@@ -169,6 +170,7 @@ model Utilisateur {
   classeMatieres      ClasseMatiere[]   @relation("Enseignant")
   remisesAutorisees   Remise[]          @relation("RemiseAutorisee")
   piecesJointes       PieceJointe[]     @relation("PieceJointeUploaded")
+  appreciationsRedigees Appreciation[]  @relation("AppreciationAuteur")
   tuteurProfil        Tuteur?
   eleveProfil         Eleve?
 
@@ -313,6 +315,7 @@ model ClasseMatiere {
   matiere    Matiere       @relation(fields: [matiereId], references: [id], onDelete: Restrict)
   enseignant Utilisateur?  @relation("Enseignant", fields: [enseignantId], references: [id], onDelete: SetNull)
   notes      Note[]
+  appreciations Appreciation[]
 
   @@unique([classeId, matiereId])
   @@index([enseignantId])
@@ -341,6 +344,7 @@ model Eleve {
   inscriptions  Inscription[]
   tuteurs       EleveTuteur[]
   notes         Note[]
+  appreciations Appreciation[]
   presences     Presence[]
   paiements     Paiement[]
   remises       Remise[]
@@ -424,6 +428,7 @@ model Periode {
   ecole         Ecole         @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
   anneeScolaire AnneeScolaire @relation(fields: [anneeScolaireId], references: [id], onDelete: Restrict)
   notes         Note[]
+  appreciations Appreciation[]
 
   @@unique([anneeScolaireId, ordre])
 }
@@ -449,6 +454,29 @@ model Note {
 
   @@index([eleveId, periodeId])
   @@index([classeMatiereId, periodeId])
+}
+
+/// Appréciation d'une matière (classeMatiereId renseigné) ou appréciation
+/// générale du conseil de classe (classeMatiereId nul) pour un élève et une période.
+model Appreciation {
+  id              String   @id @default(cuid())
+  ecoleId         String
+  eleveId         String
+  periodeId       String
+  classeMatiereId String?
+  texte           String
+  auteurId        String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  ecole         Ecole          @relation(fields: [ecoleId], references: [id], onDelete: Restrict)
+  eleve         Eleve          @relation(fields: [eleveId], references: [id], onDelete: Restrict)
+  periode       Periode        @relation(fields: [periodeId], references: [id], onDelete: Restrict)
+  classeMatiere ClasseMatiere? @relation(fields: [classeMatiereId], references: [id], onDelete: Cascade)
+  auteur        Utilisateur?   @relation("AppreciationAuteur", fields: [auteurId], references: [id], onDelete: SetNull)
+
+  @@index([periodeId, eleveId])
+  @@index([classeMatiereId])
 }
 
 // ─── Vie scolaire ───────────────────────────────────────────────────────────

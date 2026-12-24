@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
+import { arrondi2 } from '@scolango/domain';
 import { createPrismaClient, type PrismaClient } from '@scolango/db';
 import { buildApp } from './app.js';
 import { env } from './env.js';
@@ -1338,6 +1339,611 @@ describe('Phase 2 : matières, modification, statut, import CSV et comptes', () 
         await prisma.refreshToken.deleteMany({ where: { utilisateurId } });
         await prisma.utilisateur.deleteMany({ where: { id: utilisateurId } });
       }
+    }
+  });
+});
+
+describe('Phase 3 : périodes, notes, bulletins PDF et appréciations', () => {
+  async function contexteNotes() {
+    const prof = await prisma.utilisateur.findFirstOrThrow({
+      where: { email: 'prof.maths@le-phare.ci' },
+      select: { id: true },
+    });
+    const cm = await prisma.classeMatiere.findFirstOrThrow({
+      where: { enseignantId: prof.id, classe: { nom: '6e A', anneeScolaire: { active: true } } },
+      select: { id: true, classeId: true, coefficient: true },
+    });
+    const cmAutre = await prisma.classeMatiere.findFirstOrThrow({
+      where: { classeId: cm.classeId, enseignantId: { not: prof.id } },
+      select: { id: true },
+    });
+    const periodes = await prisma.periode.findMany({
+      where: { anneeScolaire: { active: true } },
+      orderBy: { ordre: 'asc' },
+      select: { id: true, nom: true, ordre: true, verrouillee: true },
+    });
+    const p1 = periodes.find((p) => p.ordre === 1)!;
+    const p2 = periodes.find((p) => p.ordre === 2)!;
+    const p3 = periodes.find((p) => p.ordre === 3)!;
+    return { prof, cm, cmAutre, p1, p2, p3 };
+  }
+
+  it('expose les périodes de l’année active avec leur état de verrouillage', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const res = await app.inject({ method: 'GET', url: '/api/periodes', headers: auth(admin) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      data: Array<{ id: string; nom: string; ordre: number; verrouillee: boolean; nbNotes: number }>;
+    };
+    expect(body.data.map((p) => p.ordre)).toEqual([1, 2, 3]);
+    expect(body.data[0]?.verrouillee).toBe(true);
+    expect(body.data[1]?.verrouillee).toBe(false);
+    expect(body.data[0]?.nbNotes).toBeGreaterThan(0);
+    expect(body.data[2]?.nbNotes).toBe(0);
+  });
+
+  it('gère le cycle de vie d’une période (création, modification, verrouillage, suppression protégée)', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    let periodeId: string | null = null;
+    try {
+      const refus = await app.inject({
+        method: 'POST',
+        url: '/api/periodes',
+        headers: auth(prof),
+        payload: { nom: 'Interdite', type: 'examen' },
+      });
+      expect(refus.statusCode).toBe(403);
+
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/periodes',
+        headers: auth(admin),
+        payload: { nom: 'Période test', type: 'examen', dateDebut: '2026-06-01', dateFin: '2026-06-10' },
+      });
+      expect(creation.statusCode).toBe(201);
+      const creee = creation.json() as {
+        id: string;
+        ordre: number;
+        verrouillee: boolean;
+        dateDebut: string;
+      };
+      periodeId = creee.id;
+      expect(creee.ordre).toBe(4);
+      expect(creee.verrouillee).toBe(false);
+      expect(creee.dateDebut).toBe('2026-06-01');
+
+      const conflit = await app.inject({
+        method: 'POST',
+        url: '/api/periodes',
+        headers: auth(admin),
+        payload: { nom: 'Conflit', type: 'examen', ordre: 1 },
+      });
+      expect(conflit.statusCode).toBe(409);
+      expect(conflit.json()).toMatchObject({ error: { code: 'ORDRE_EXISTANT' } });
+
+      const maj = await app.inject({
+        method: 'PATCH',
+        url: `/api/periodes/${periodeId}`,
+        headers: auth(admin),
+        payload: { nom: 'Période test modifiée', coefficient: 2 },
+      });
+      expect(maj.statusCode).toBe(200);
+      expect(maj.json()).toMatchObject({ nom: 'Période test modifiée', coefficient: 2 });
+
+      const verrou = await app.inject({
+        method: 'POST',
+        url: `/api/periodes/${periodeId}/verrouiller`,
+        headers: auth(admin),
+        payload: { verrouillee: true },
+      });
+      expect(verrou.statusCode).toBe(200);
+      expect((verrou.json() as { verrouillee: boolean }).verrouillee).toBe(true);
+      const deverrou = await app.inject({
+        method: 'POST',
+        url: `/api/periodes/${periodeId}/verrouiller`,
+        headers: auth(admin),
+        payload: { verrouillee: false },
+      });
+      expect((deverrou.json() as { verrouillee: boolean }).verrouillee).toBe(false);
+
+      const ctx = await contexteNotes();
+      const protegee = await app.inject({
+        method: 'DELETE',
+        url: `/api/periodes/${ctx.p1.id}`,
+        headers: auth(admin),
+      });
+      expect(protegee.statusCode).toBe(409);
+      expect(protegee.json()).toMatchObject({ error: { code: 'PERIODE_UTILISEE' } });
+
+      const suppression = await app.inject({
+        method: 'DELETE',
+        url: `/api/periodes/${periodeId}`,
+        headers: auth(admin),
+      });
+      expect(suppression.statusCode).toBe(200);
+      periodeId = null;
+    } finally {
+      if (periodeId) await prisma.periode.deleteMany({ where: { id: periodeId } });
+    }
+  });
+
+  it('saisit les notes d’une classe-matière : droits, verrouillage, statistiques', async () => {
+    const ctx = await contexteNotes();
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const censeur = await jeton('censeur@le-phare.ci');
+
+    const grille0 = await app.inject({
+      method: 'GET',
+      url: `/api/notes/grille?classeMatiereId=${ctx.cm.id}&periodeId=${ctx.p2.id}&type=interro2`,
+      headers: auth(prof),
+    });
+    expect(grille0.statusCode).toBe(200);
+    const g0 = grille0.json() as {
+      eleves: Array<{ id: string; matricule: string; note: number | null }>;
+      peutSaisir: boolean;
+      types: string[];
+    };
+    expect(g0.eleves).toHaveLength(8);
+    expect(g0.peutSaisir).toBe(true);
+    expect(g0.types).toContain('composition');
+    const [e1, e2] = g0.eleves;
+
+    const refusParent = await app.inject({
+      method: 'GET',
+      url: `/api/notes/grille?classeMatiereId=${ctx.cm.id}&periodeId=${ctx.p2.id}&type=interro2`,
+      headers: auth(parent),
+    });
+    expect(refusParent.statusCode).toBe(403);
+
+    try {
+      const enreg = await app.inject({
+        method: 'PUT',
+        url: '/api/notes/grille',
+        headers: auth(prof),
+        payload: {
+          classeMatiereId: ctx.cm.id,
+          periodeId: ctx.p2.id,
+          type: 'interro2',
+          notes: [
+            { eleveId: e1!.id, valeur: 14.5 },
+            { eleveId: e2!.id, valeur: 9 },
+          ],
+        },
+      });
+      expect(enreg.statusCode).toBe(200);
+      expect(enreg.json()).toMatchObject({ enregistrees: 2, supprimees: 0 });
+
+      const grille1 = await app.inject({
+        method: 'GET',
+        url: `/api/notes/grille?classeMatiereId=${ctx.cm.id}&periodeId=${ctx.p2.id}&type=interro2`,
+        headers: auth(censeur),
+      });
+      const g1 = grille1.json() as {
+        eleves: Array<{ id: string; note: number | null }>;
+        statistiques: { moyenne: number; min: number; max: number; nombreNotes: number; tauxReussite: number };
+        peutSaisir: boolean;
+      };
+      expect(g1.peutSaisir).toBe(true);
+      expect(g1.eleves.find((e) => e.id === e1!.id)?.note).toBe(14.5);
+      expect(g1.statistiques).toMatchObject({ moyenne: 11.75, min: 9, max: 14.5, nombreNotes: 2, tauxReussite: 50 });
+
+      const efface = await app.inject({
+        method: 'PUT',
+        url: '/api/notes/grille',
+        headers: auth(prof),
+        payload: {
+          classeMatiereId: ctx.cm.id,
+          periodeId: ctx.p2.id,
+          type: 'interro2',
+          notes: [{ eleveId: e2!.id, valeur: null }],
+        },
+      });
+      expect(efface.json()).toMatchObject({ supprimees: 1 });
+
+      const verrou = await app.inject({
+        method: 'PUT',
+        url: '/api/notes/grille',
+        headers: auth(prof),
+        payload: {
+          classeMatiereId: ctx.cm.id,
+          periodeId: ctx.p1.id,
+          type: 'examen',
+          notes: [{ eleveId: e1!.id, valeur: 12 }],
+        },
+      });
+      expect(verrou.statusCode).toBe(409);
+      expect(verrou.json()).toMatchObject({ error: { code: 'PERIODE_VERROUILLEE' } });
+
+      const collegue = await app.inject({
+        method: 'PUT',
+        url: '/api/notes/grille',
+        headers: auth(prof),
+        payload: {
+          classeMatiereId: ctx.cmAutre.id,
+          periodeId: ctx.p2.id,
+          type: 'examen',
+          notes: [{ eleveId: e1!.id, valeur: 12 }],
+        },
+      });
+      expect(collegue.statusCode).toBe(403);
+
+      const hors = await app.inject({
+        method: 'PUT',
+        url: '/api/notes/grille',
+        headers: auth(prof),
+        payload: {
+          classeMatiereId: ctx.cm.id,
+          periodeId: ctx.p2.id,
+          type: 'examen',
+          notes: [{ eleveId: 'eleve-inconnu', valeur: 12 }],
+        },
+      });
+      expect(hors.statusCode).toBe(400);
+      expect(hors.json()).toMatchObject({ error: { code: 'ELEVE_HORS_CLASSE' } });
+
+      const horsBareme = await app.inject({
+        method: 'PUT',
+        url: '/api/notes/grille',
+        headers: auth(prof),
+        payload: {
+          classeMatiereId: ctx.cm.id,
+          periodeId: ctx.p2.id,
+          type: 'examen',
+          notes: [{ eleveId: e1!.id, valeur: 21 }],
+        },
+      });
+      expect(horsBareme.statusCode).toBe(400);
+      expect(horsBareme.json()).toMatchObject({ error: { code: 'VALIDATION' } });
+    } finally {
+      await prisma.note.deleteMany({
+        where: { classeMatiereId: ctx.cm.id, periodeId: ctx.p2.id, type: 'interro2' },
+      });
+    }
+  });
+
+  it('importe des notes depuis un CSV (matricule ; note)', async () => {
+    const ctx = await contexteNotes();
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const grille = await app.inject({
+      method: 'GET',
+      url: `/api/notes/grille?classeMatiereId=${ctx.cm.id}&periodeId=${ctx.p2.id}&type=examen`,
+      headers: auth(prof),
+    });
+    const eleves = (grille.json() as { eleves: Array<{ id: string; matricule: string }> }).eleves;
+    const [a, b] = eleves;
+    const csv = ['matricule;note', `${a!.matricule};12,5`, `${b!.matricule};25`, 'INCONNU-9999;10'].join('\n');
+    try {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/notes/import',
+        headers: auth(prof),
+        payload: { classeMatiereId: ctx.cm.id, periodeId: ctx.p2.id, type: 'examen', csv },
+      });
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as {
+        total: number;
+        valides: number;
+        invalides: number;
+        enregistrees: number;
+        lignes: Array<{ valeur: number | null; erreurs: string[]; eleve: { id: string } | null }>;
+      };
+      expect(body.total).toBe(3);
+      expect(body.valides).toBe(1);
+      expect(body.invalides).toBe(2);
+      expect(body.enregistrees).toBe(1);
+      expect(body.lignes[0]?.valeur).toBe(12.5);
+      expect(body.lignes[1]?.erreurs.join(' ')).toContain('hors barème');
+      expect(body.lignes[2]?.erreurs.join(' ')).toContain('Matricule inconnu');
+
+      const apres = await app.inject({
+        method: 'GET',
+        url: `/api/notes/grille?classeMatiereId=${ctx.cm.id}&periodeId=${ctx.p2.id}&type=examen`,
+        headers: auth(prof),
+      });
+      const notes = (apres.json() as { eleves: Array<{ id: string; note: number | null }> }).eleves;
+      expect(notes.find((e) => e.id === a!.id)?.note).toBe(12.5);
+
+      const colonnes = await app.inject({
+        method: 'POST',
+        url: '/api/notes/import',
+        headers: auth(prof),
+        payload: { classeMatiereId: ctx.cm.id, periodeId: ctx.p2.id, type: 'examen', csv: 'foo\nbar' },
+      });
+      const cb = colonnes.json() as { colonnesManquantes: string[]; enregistrees: number };
+      expect(cb.colonnesManquantes).toEqual(['matricule', 'note']);
+      expect(cb.enregistrees).toBe(0);
+    } finally {
+      await prisma.note.deleteMany({
+        where: { classeMatiereId: ctx.cm.id, periodeId: ctx.p2.id, type: 'examen' },
+      });
+    }
+  });
+
+  it('calcule le bulletin d’un élève et les statistiques de classe avec le moteur du domaine', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const ctx = await contexteNotes();
+    const classe = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${ctx.cm.classeId}?periodeId=${ctx.p1.id}`,
+      headers: auth(admin),
+    });
+    expect(classe.statusCode).toBe(200);
+    const bulletin = classe.json() as {
+      eleves: Array<{
+        id: string;
+        moyenneGenerale: number | null;
+        totalPoints: number;
+        totalCoefficients: number;
+        rang: number | null;
+        mention: string | null;
+        matieres: Array<{ moyenne: number | null; coefficient: number }>;
+      }>;
+      statistiques: {
+        moyenneClasse: number | null;
+        min: number | null;
+        max: number | null;
+        tauxReussite: number | null;
+        parMatiere: Array<{ classeMatiereId: string; moyenne: number | null }>;
+      };
+      matieres: Array<{ classeMatiereId: string }>;
+    };
+    expect(bulletin.eleves).toHaveLength(8);
+    expect(bulletin.matieres.length).toBeGreaterThanOrEqual(8);
+    const avecMoyenne = bulletin.eleves.filter((e) => e.moyenneGenerale !== null);
+    expect(avecMoyenne.length).toBeGreaterThan(0);
+    for (const eleve of avecMoyenne) {
+      expect(eleve.totalCoefficients).toBeGreaterThan(0);
+      expect(eleve.moyenneGenerale).toBe(arrondi2(eleve.totalPoints / eleve.totalCoefficients));
+      expect(eleve.rang).toBeGreaterThanOrEqual(1);
+      expect(eleve.mention).toBeTruthy();
+    }
+    const moyenneAttendue = arrondi2(
+      avecMoyenne.reduce((somme, e) => somme + (e.moyenneGenerale ?? 0), 0) / avecMoyenne.length,
+    );
+    expect(bulletin.statistiques.moyenneClasse).toBe(moyenneAttendue);
+    expect(bulletin.statistiques.parMatiere).toHaveLength(bulletin.matieres.length);
+    expect(bulletin.statistiques.parMatiere.every((m) => m.moyenne !== null)).toBe(true);
+
+    const premier = [...avecMoyenne].sort((a, b) => (b.moyenneGenerale ?? 0) - (a.moyenneGenerale ?? 0))[0]!;
+    const individuel = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${premier.id}?periodeId=${ctx.p1.id}`,
+      headers: auth(admin),
+    });
+    expect(individuel.statusCode).toBe(200);
+    const indiv = individuel.json() as {
+      eleve: { id: string; rang: number | null; moyenneGenerale: number | null; matieres: Array<{ moyenne: number | null; appreciation: string | null }> };
+      classe: { nom: string };
+    };
+    expect(indiv.eleve.id).toBe(premier.id);
+    expect(indiv.eleve.rang).toBe(1);
+    expect(indiv.classe.nom).toBe('6e A');
+
+    const vide = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${ctx.cm.classeId}?periodeId=${ctx.p3.id}`,
+      headers: auth(admin),
+    });
+    expect(vide.statusCode).toBe(200);
+    const vb = vide.json() as {
+      eleves: Array<{ moyenneGenerale: number | null; rang: number | null; mention: string | null }>;
+      statistiques: { moyenneClasse: number | null };
+    };
+    expect(vb.eleves.every((e) => e.moyenneGenerale === null && e.rang === null && e.mention === null)).toBe(true);
+    expect(vb.statistiques.moyenneClasse).toBeNull();
+  });
+
+  it('limite l’accès des parents et élèves à leurs propres bulletins', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const eleve1 = await jeton('eleve1@le-phare.ci');
+    const ctx = await contexteNotes();
+
+    const mesParent = await app.inject({ method: 'GET', url: '/api/bulletins/mes', headers: auth(parent) });
+    expect(mesParent.statusCode).toBe(200);
+    const mp = mesParent.json() as {
+      annee: { libelle: string };
+      eleves: Array<{ id: string; classe: { nom: string } | null }>;
+      periodes: Array<{ id: string }>;
+    };
+    expect(mp.annee.libelle).toBeTruthy();
+    expect(mp.eleves.length).toBeGreaterThanOrEqual(1);
+    expect(mp.periodes).toHaveLength(3);
+
+    const enfant = mp.eleves[0]!;
+    const enfantBulletin = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${enfant.id}?periodeId=${ctx.p1.id}`,
+      headers: auth(parent),
+    });
+    expect(enfantBulletin.statusCode).toBe(200);
+
+    const listeClasse = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${ctx.cm.classeId}?periodeId=${ctx.p1.id}`,
+      headers: auth(admin),
+    });
+    const elevesClasse = (listeClasse.json() as { eleves: Array<{ id: string }> }).eleves.map((e) => e.id);
+    const autre = elevesClasse.find((id) => !mp.eleves.some((e) => e.id === id))!;
+    const refus = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${autre}?periodeId=${ctx.p1.id}`,
+      headers: auth(parent),
+    });
+    expect(refus.statusCode).toBe(403);
+    const refusPdf = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${autre}/pdf?periodeId=${ctx.p1.id}`,
+      headers: auth(parent),
+    });
+    expect(refusPdf.statusCode).toBe(403);
+
+    const mesEleve = await app.inject({ method: 'GET', url: '/api/bulletins/mes', headers: auth(eleve1) });
+    const me = mesEleve.json() as { eleves: Array<{ id: string }> };
+    expect(me.eleves).toHaveLength(1);
+    const propre = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${me.eleves[0]!.id}?periodeId=${ctx.p1.id}`,
+      headers: auth(eleve1),
+    });
+    expect(propre.statusCode).toBe(200);
+    const camarade = elevesClasse.find((id) => id !== me.eleves[0]!.id)!;
+    const interdit = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${camarade}?periodeId=${ctx.p1.id}`,
+      headers: auth(eleve1),
+    });
+    expect(interdit.statusCode).toBe(403);
+
+    const staff = await app.inject({ method: 'GET', url: '/api/bulletins/mes', headers: auth(admin) });
+    expect(staff.statusCode).toBe(403);
+    const eleveClasse = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${ctx.cm.classeId}?periodeId=${ctx.p1.id}`,
+      headers: auth(eleve1),
+    });
+    expect(eleveClasse.statusCode).toBe(403);
+  });
+
+  it('génère les bulletins PDF (individuel et classe) en application/pdf', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const ctx = await contexteNotes();
+    const classe = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${ctx.cm.classeId}?periodeId=${ctx.p1.id}`,
+      headers: auth(admin),
+    });
+    const eleves = (classe.json() as { eleves: Array<{ id: string }> }).eleves;
+
+    const individuel = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/${eleves[0]!.id}/pdf?periodeId=${ctx.p1.id}`,
+      headers: auth(admin),
+    });
+    expect(individuel.statusCode).toBe(200);
+    expect(individuel.headers['content-type']).toContain('application/pdf');
+    expect(String(individuel.headers['content-disposition'])).toContain('attachment;');
+    const pdf = individuel.rawPayload;
+    expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+    expect(pdf.length).toBeGreaterThan(5000);
+    expect((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(1);
+
+    const lot = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${ctx.cm.classeId}/pdf?periodeId=${ctx.p1.id}`,
+      headers: auth(admin),
+    });
+    expect(lot.statusCode).toBe(200);
+    expect(lot.headers['content-type']).toContain('application/pdf');
+    const pdfLot = lot.rawPayload;
+    expect((pdfLot.toString('latin1').match(/\/Type\s*\/Page\b/g) ?? []).length).toBe(eleves.length);
+  });
+
+  it('enregistre, modifie et supprime les appréciations (matière et générale) avec contrôle des droits', async () => {
+    const ctx = await contexteNotes();
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const admin = await jeton('admin@le-phare.ci');
+    const grille = await app.inject({
+      method: 'GET',
+      url: `/api/notes/grille?classeMatiereId=${ctx.cm.id}&periodeId=${ctx.p2.id}&type=devoir`,
+      headers: auth(prof),
+    });
+    const eleve = (grille.json() as { eleves: Array<{ id: string }> }).eleves[0]!;
+    try {
+      const matiere = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(prof),
+        payload: { periodeId: ctx.p2.id, classeMatiereId: ctx.cm.id, texte: 'Bon trimestre, continue ainsi.' },
+      });
+      expect(matiere.statusCode).toBe(200);
+
+      const collegue = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(prof),
+        payload: { periodeId: ctx.p2.id, classeMatiereId: ctx.cmAutre.id, texte: 'Interdit' },
+      });
+      expect(collegue.statusCode).toBe(403);
+
+      const generaleRefus = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(prof),
+        payload: { periodeId: ctx.p2.id, texte: 'Générale interdite' },
+      });
+      expect(generaleRefus.statusCode).toBe(403);
+      // Un parent ne peut pas rédiger d'appréciation.
+      const parent = await jeton('parent1@le-phare.ci');
+      const parentRefus = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(parent),
+        payload: { periodeId: ctx.p2.id, texte: 'Intrus' },
+      });
+      expect(parentRefus.statusCode).toBe(403);
+      // Le directeur (notes.verrouiller sans notes.saisir) peut rédiger la synthèse du conseil.
+      const directeur = await jeton('directeur@le-phare.ci');
+      const generale = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(directeur),
+        payload: { periodeId: ctx.p2.id, texte: 'Ensemble satisfaisant, poursuivez vos efforts.' },
+      });
+      expect(generale.statusCode).toBe(200);
+
+      const verrou = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(admin),
+        payload: { periodeId: ctx.p1.id, texte: 'Trop tard' },
+      });
+      expect(verrou.statusCode).toBe(409);
+      expect(verrou.json()).toMatchObject({ error: { code: 'PERIODE_VERROUILLEE' } });
+
+      const bulletin = await app.inject({
+        method: 'GET',
+        url: `/api/bulletins/${eleve.id}?periodeId=${ctx.p2.id}`,
+        headers: auth(admin),
+      });
+      const b = bulletin.json() as {
+        eleve: {
+          appreciationGenerale: string | null;
+          matieres: Array<{ classeMatiereId: string; appreciation: string | null }>;
+        };
+      };
+      expect(b.eleve.appreciationGenerale).toBe('Ensemble satisfaisant, poursuivez vos efforts.');
+      expect(b.eleve.matieres.find((m) => m.classeMatiereId === ctx.cm.id)?.appreciation).toBe(
+        'Bon trimestre, continue ainsi.',
+      );
+
+      const maj = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(prof),
+        payload: { periodeId: ctx.p2.id, classeMatiereId: ctx.cm.id, texte: 'Très bon trimestre.' },
+      });
+      expect(maj.statusCode).toBe(200);
+      const suppr = await app.inject({
+        method: 'PUT',
+        url: `/api/bulletins/${eleve.id}/appreciations`,
+        headers: auth(prof),
+        payload: { periodeId: ctx.p2.id, classeMatiereId: ctx.cm.id, texte: '' },
+      });
+      expect(suppr.statusCode).toBe(200);
+      const bulletin2 = await app.inject({
+        method: 'GET',
+        url: `/api/bulletins/${eleve.id}?periodeId=${ctx.p2.id}`,
+        headers: auth(admin),
+      });
+      const b2 = bulletin2.json() as {
+        eleve: { matieres: Array<{ classeMatiereId: string; appreciation: string | null }> };
+      };
+      expect(b2.eleve.matieres.find((m) => m.classeMatiereId === ctx.cm.id)?.appreciation).toBeNull();
+    } finally {
+      await prisma.appreciation.deleteMany({ where: { eleveId: eleve.id, periodeId: ctx.p2.id } });
     }
   });
 });

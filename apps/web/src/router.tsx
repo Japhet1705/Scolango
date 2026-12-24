@@ -52,16 +52,15 @@ const CarteScolairePage = lazy(() =>
   import('./pages/CarteScolairePage').then((m) => ({ default: m.CarteScolairePage })),
 );
 const CartesPage = lazy(() => import('./pages/CartesPage').then((m) => ({ default: m.CartesPage })));
+const NotesPage = lazy(() => import('./pages/NotesPage').then((m) => ({ default: m.NotesPage })));
+const MonEspacePage = lazy(() =>
+  import('./pages/MonEspacePage').then((m) => ({ default: m.MonEspacePage })),
+);
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
 
-type NomPlaceholder =
-  | 'NotesPage'
-  | 'PresencesPage'
-  | 'EmploiDuTempsPage'
-  | 'FinancePage'
-  | 'MonEspacePage';
+type NomPlaceholder = 'PresencesPage' | 'EmploiDuTempsPage' | 'FinancePage';
 
 /** Charge à la demande un écran « phase suivante » du module Placeholders. */
 function ChargerPlaceholder({ nom }: { nom: NomPlaceholder }) {
@@ -123,7 +122,7 @@ function RootLayout() {
 function HomeRoute() {
   const { auth } = useAuth();
   if (auth.status !== 'auth') return null;
-  if (!can(auth.user.role, 'dashboard.lire')) return <ChargerPlaceholder nom="MonEspacePage" />;
+  if (!can(auth.user.role, 'dashboard.lire')) return <MonEspacePage />;
   return <DashboardPage />;
 }
 
@@ -275,7 +274,7 @@ const notesRoute = createRoute({
   path: '/notes',
   component: () => (
     <Guard permission="notes.lire">
-      <ChargerPlaceholder nom="NotesPage" />
+      <NotesPage />
     </Guard>
   ),
 });

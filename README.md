@@ -4,11 +4,12 @@
 Élèves, classes, notes, présences, finance et pilotage — servis par une API unique, pensés pour
 plusieurs postes et pour l'impression.
 
-> **État : phases 1 (Socle) et 2 (Référentiel & élèves) livrées.** Connexion, rôles et permissions,
-> API, base PostgreSQL, design system, seed réaliste, écrans Élèves / Classes / Matières /
-> Cartes scolaires / Établissement / Utilisateurs / Journal d'audit, création et modification de
-> classes, inscription et modification d'élèves, import CSV, gestion des comptes. Les écrans
-> Notes (P3), Présences et Emploi du temps (P4), Finance (P5) sont annoncés dans le menu avec leur phase.
+> **État : phases 1 (Socle), 2 (Référentiel & élèves) et 3 (Notes & bulletins) livrées.** Connexion,
+> rôles et permissions, API, base PostgreSQL, design system, seed réaliste, écrans Élèves / Classes /
+> Matières / Cartes scolaires / Établissement / Utilisateurs / Journal d'audit, création et
+> modification de classes, inscription et modification d'élèves, import CSV, gestion des comptes,
+> **notes, périodes, bulletins PDF et appréciations**. Les écrans Présences et Emploi du temps (P4)
+> et Finance (P5) sont annoncés dans le menu avec leur phase.
 
 ---
 
@@ -22,13 +23,16 @@ plusieurs postes et pour l'impression.
 | Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances, **création** (pré-remplissage depuis une classe existante), **modification** (matières, coefficients, frais, capacité), **suppression** (refusée si la classe porte des inscriptions) |
 | Scolarité | Matières | Référentiel des matières (code, nom, groupe), nombre de classes utilisatrices, **création, modification, suppression protégée** (refusée si utilisée par une classe ou un créneau) |
 | Scolarité | Cartes scolaires | Carte imprimable par élève (340 × 214 px, palette conservée à l'impression) et planche de toute une classe (2 cartes par ligne A4) |
+| Évaluation | Notes & bulletins | Saisie par classe, matière, période et type d'évaluation (grille avec statistiques en direct, enchaînement au clavier, import CSV avec rapport ligne par ligne), **périodes** (création, modification, verrouillage, suppression protégée), **bulletins** individuels et de toute la classe en **PDF** (un élève par page), classement avec rangs ex-aequo et mentions, **appréciations** par matière et synthèse du conseil de classe |
+| Espace personnel | Mon espace / Notes & bulletins | Pour les comptes parent et élève : bulletins de l'année en cours, par enfant et par période, avec téléchargement PDF |
 | Administration | Établissement | Identité de l'école, années scolaires |
 | Administration | Utilisateurs | Comptes, rôles, spécialités, dernier accès, **création de compte** (mot de passe temporaire généré et affiché une seule fois), **modification** (rôle, spécialité, activation/désactivation), **réinitialisation de mot de passe** (sessions révoquées) |
 | Administration | Journal d'audit | Connexions, échecs de connexion, actions sensibles (paginé) |
 
-Les rôles `parent` et `eleve` accèdent à « Mon espace » (les notes, absences et la situation
-financière y arriveront en phase 3). Chaque écran et chaque route API vérifie les permissions
-déclarées dans `packages/domain/src/rbac.ts`.
+Les rôles `parent` et `eleve` accèdent à « Mon espace » et à « Notes & bulletins » : ils
+consultent les bulletins de leurs enfants (ou les leurs) et les téléchargent en PDF ; les absences
+et la situation financière y arriveront avec P4 et P5. Chaque écran et chaque route API vérifie les
+permissions déclarées dans `packages/domain/src/rbac.ts`.
 
 ## Stack
 
@@ -36,6 +40,7 @@ déclarées dans `packages/domain/src/rbac.ts`.
 - **Front** : React 19 · Vite 8 · TypeScript strict · Tailwind CSS 4 · TanStack Router & Query · Recharts · lucide-react · fonts auto-hébergées (Instrument Sans, JetBrains Mono)
 - **API** : Node 22 · Fastify 5 · Zod · jose (JWT) · Argon2id (`@node-rs/argon2`) · rate limiting · Helmet · CORS
 - **Base** : PostgreSQL 16+ · Prisma 7 (un schéma, migrations versionnées)
+- **PDF** : pdfkit, polices DejaVu embarquées (`apps/api/assets/fonts`) — bulletins générés côté serveur
 - **Qualité** : Vitest (domaine + intégration API) · ESLint · Prettier · GitHub Actions
 - **Déploiement** : Docker multi-stage · docker-compose (app + PostgreSQL) · voir [`DEPLOIEMENT.md`](./DEPLOIEMENT.md)
 
@@ -168,7 +173,7 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 |---|---|---|
 | P1 — Socle | monorepo, CI, schéma + migration, auth/RBAC, design system, seed, écrans de lecture | **livrée** |
 | P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **livrée** — import CSV compatible Excel/LibreOffice, cartes scolaires imprimables ; restent la réinscription / le changement de classe (avec P6) et la photo élève |
-| P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | à venir |
+| P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | **livrée** — grille de saisie et import CSV, périodes verrouillables, bulletins individuels et de classe en PDF (pdfkit), appréciations par matière et synthèse du conseil, espace parent / élève ; restent les appréciations assistées par IA (P7) |
 | P4 — Vie scolaire | présences, discipline, emploi du temps | à venir |
 | P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | à venir |
 | P6 — Pilotage & clôture | statistiques avancées, clôture d'année transactionnelle, archives | à venir |

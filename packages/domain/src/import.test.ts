@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyserImportEleves,
+  analyserImportNotes,
   decouperCsv,
   modeleCsvImportEleves,
+  modeleCsvImportNotes,
   normaliserDate,
 } from './import';
 
@@ -100,5 +102,42 @@ describe('analyserImportEleves', () => {
     expect(rapport.colonnesManquantes).toEqual([]);
     expect(rapport.total).toBe(1);
     expect(rapport.valides).toBe(1);
+  });
+});
+
+describe('analyserImportNotes', () => {
+  it('analyse un CSV matricule;note avec virgule décimale', () => {
+    const rapport = analyserImportNotes('matricule;note\nMAT-25-0012;12,5\nmat-25-0013;15\n');
+    expect(rapport.colonnesManquantes).toEqual([]);
+    expect(rapport.total).toBe(2);
+    expect(rapport.valides).toBe(2);
+    expect(rapport.lignes[0]).toMatchObject({ matricule: 'MAT-25-0012', valeur: 12.5 });
+    expect(rapport.lignes[1]).toMatchObject({ matricule: 'MAT-25-0013', valeur: 15 });
+  });
+
+  it('accepte une note vide (ignorée) et signale les erreurs', () => {
+    const rapport = analyserImportNotes(
+      'matricule;note\nMAT-25-0001;\nMAT-25-0002;25\nMAT-25-0003;abc\n;10\nMAT-25-0004;0\n',
+    );
+    expect(rapport.total).toBe(5);
+    expect(rapport.valides).toBe(2);
+    expect(rapport.lignes[0]).toMatchObject({ valeur: null, erreurs: [] });
+    expect(rapport.lignes[1]?.erreurs.join(' ')).toContain('hors barème');
+    expect(rapport.lignes[2]?.erreurs.join(' ')).toContain('illisible');
+    expect(rapport.lignes[3]?.erreurs.join(' ')).toContain('Matricule manquant');
+    expect(rapport.lignes[4]).toMatchObject({ valeur: 0, erreurs: [] });
+  });
+
+  it('signale les colonnes manquantes', () => {
+    expect(analyserImportNotes('matricule\nMAT-25-0001\n').colonnesManquantes).toEqual(['note']);
+    expect(analyserImportNotes('note\n12\n').colonnesManquantes).toEqual(['matricule']);
+  });
+
+  it('fournit un modèle pré-rempli avec les matricules', () => {
+    const csv = modeleCsvImportNotes(['MAT-25-0001', 'MAT-25-0002']);
+    expect(csv.split('\n')).toEqual(['matricule;note', 'MAT-25-0001;', 'MAT-25-0002;', '']);
+    const rapport = analyserImportNotes(csv);
+    expect(rapport.valides).toBe(2);
+    expect(rapport.lignes.every((l) => l.valeur === null)).toBe(true);
   });
 });

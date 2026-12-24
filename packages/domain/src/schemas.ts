@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { ROLES } from './rbac.js';
+import { NOTE_MAX, NOTE_MIN, NOTE_TYPES } from './notes.js';
 
 export const emailSchema = z
   .string()
@@ -235,3 +236,65 @@ export const importElevesSchema = z.object({
   dryRun: z.boolean().optional(),
 });
 export type ImportElevesInput = z.infer<typeof importElevesSchema>;
+
+// ─── Évaluation : périodes, notes, appréciations ────────────────────────────
+
+export const TYPES_PERIODE = ['trimestre', 'semestre', 'examen'] as const;
+export const typePeriodeSchema = z.enum(TYPES_PERIODE);
+export const typeNoteSchema = z.enum(NOTE_TYPES);
+
+export const valeurNoteSchema = z.union([
+  z.null(),
+  z
+    .number({ error: 'Note numérique attendue.' })
+    .min(NOTE_MIN, 'Note entre 0 et 20.')
+    .max(NOTE_MAX, 'Note entre 0 et 20.'),
+]);
+
+export const creerPeriodeSchema = z.object({
+  nom: z.string().trim().min(2, 'Le nom est requis.').max(60),
+  type: typePeriodeSchema,
+  ordre: z.coerce.number().int().min(1).max(20).optional(),
+  dateDebut: dateIsoSchema.nullable().optional(),
+  dateFin: dateIsoSchema.nullable().optional(),
+  dateLimiteSaisie: dateIsoSchema.nullable().optional(),
+  coefficient: z.coerce.number().min(0.1).max(10).optional(),
+});
+export type CreerPeriodeInput = z.infer<typeof creerPeriodeSchema>;
+
+export const modifierPeriodeSchema = creerPeriodeSchema.partial();
+export type ModifierPeriodeInput = z.infer<typeof modifierPeriodeSchema>;
+
+export const verrouillerPeriodeSchema = z.object({ verrouillee: z.boolean() });
+
+export const saisirNotesSchema = z.object({
+  classeMatiereId: z.string().min(1, 'Matière de classe manquante.'),
+  periodeId: z.string().min(1, 'Période manquante.'),
+  type: typeNoteSchema,
+  notes: z
+    .array(z.object({ eleveId: z.string().min(1), valeur: valeurNoteSchema }))
+    .min(1, 'Aucune note à enregistrer.')
+    .max(200),
+});
+export type SaisirNotesInput = z.infer<typeof saisirNotesSchema>;
+
+export const grilleNotesQuerySchema = z.object({
+  classeMatiereId: z.string().min(1),
+  periodeId: z.string().min(1),
+  type: typeNoteSchema.default('devoir'),
+});
+
+export const importNotesSchema = z.object({
+  classeMatiereId: z.string().min(1),
+  periodeId: z.string().min(1),
+  type: typeNoteSchema,
+  csv: z.string().min(1, 'Le fichier est vide.').max(200_000, 'Fichier trop volumineux.'),
+});
+export type ImportNotesInput = z.infer<typeof importNotesSchema>;
+
+export const enregistrerAppreciationSchema = z.object({
+  periodeId: z.string().min(1),
+  classeMatiereId: z.string().min(1).nullable().optional(),
+  texte: z.string().trim().max(600, '600 caractères maximum.'),
+});
+export type EnregistrerAppreciationInput = z.infer<typeof enregistrerAppreciationSchema>;

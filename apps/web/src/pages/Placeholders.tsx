@@ -1,28 +1,9 @@
 import {
   CalendarCheck,
   CalendarRange,
-  ClipboardList,
-  UserRound,
   Wallet,
 } from 'lucide-react';
 import { PlaceholderPage } from './PlaceholderPage';
-
-export function NotesPage() {
-  return (
-    <PlaceholderPage
-      eyebrow="Évaluation"
-      title="Notes & bulletins"
-      phase="P3"
-      icon={ClipboardList}
-      description="La saisie des notes, le calcul des moyennes et les bulletins PDF arrivent à la phase 3."
-      points={[
-        'Saisie rapide par classe, matière et période, avec verrouillage après la date limite',
-        'Moteur de calcul du domaine déjà testé : moyenne pondérée, rangs avec ex-aequo, mentions',
-        'Bulletins PDF générés côté serveur (@react-pdf/renderer) et appréciations assistées',
-      ]}
-    />
-  );
-}
 
 export function PresencesPage() {
   return (
@@ -71,24 +52,6 @@ export function FinancePage() {
         'Encaissement, reçu PDF numéroté par école et journal de caisse',
         'Impayés, relances et tableau de bord du recouvrement',
       ]}
-    />
-  );
-}
-
-export function MonEspacePage() {
-  return (
-    <PlaceholderPage
-      eyebrow="Espace personnel"
-      title="Mon espace"
-      phase="P3"
-      icon={UserRound}
-      description="Les notes, les absences et la situation financière de l’élève s’afficheront ici à partir de la phase 3."
-      points={[
-        'Consultation des notes et du bulletin de la dernière période',
-        'Suivi des absences et des retards',
-        'Situation du compte et paiements — lecture seule',
-      ]}
-      retour={false}
     />
   );
 }

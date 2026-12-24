@@ -66,7 +66,7 @@ export const NAVIGATION: GroupeNavigation[] = [
   },
   {
     titre: 'Évaluation',
-    items: [{ to: '/notes', label: 'Notes & bulletins', icon: ClipboardList, permission: 'notes.lire', phase: 'P3' }],
+    items: [{ to: '/notes', label: 'Notes & bulletins', icon: ClipboardList, permission: 'notes.lire' }],
   },
   {
     titre: 'Vie scolaire',

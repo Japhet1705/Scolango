@@ -335,3 +335,83 @@ export function modeleCsvImportEleves(): string {
   ].join(';');
   return `${entetes}\n${exemple}\n`;
 }
+
+// ─── Import de notes (matricule ; note) ─────────────────────────────────────
+
+export const COLONNES_IMPORT_NOTES = ['matricule', 'note'] as const;
+
+export interface LigneImportNote {
+  /** Numéro de ligne dans le fichier (l'en-tête est la ligne 1). */
+  numero: number;
+  matricule: string;
+  /** Note sur 20, ou `null` si la cellule est vide (note ignorée). */
+  valeur: number | null;
+  erreurs: string[];
+}
+
+export interface RapportImportNotes {
+  colonnesManquantes: string[];
+  lignes: LigneImportNote[];
+  total: number;
+  valides: number;
+  invalides: number;
+}
+
+const ALIAS_MATRICULE = ['matricule', 'mat', 'matricules', 'id'];
+const ALIAS_NOTE = ['note', 'notes', 'valeur', 'note20', 'note/20'];
+
+/**
+ * Analyse un CSV `matricule;note` (un élève par ligne). Une cellule de note vide
+ * est valide et signifie « ne pas toucher à la note existante ».
+ */
+export function analyserImportNotes(texte: string): RapportImportNotes {
+  const grille = decouperCsv(texte);
+  if (grille.length === 0) {
+    return {
+      colonnesManquantes: [...COLONNES_IMPORT_NOTES],
+      lignes: [],
+      total: 0,
+      valides: 0,
+      invalides: 0,
+    };
+  }
+
+  const entetes = grille[0]!;
+  const positionMatricule = entetes.findIndex((e) => ALIAS_MATRICULE.includes(normaliserEntete(e)));
+  const positionNote = entetes.findIndex((e) => ALIAS_NOTE.includes(normaliserEntete(e)));
+  const colonnesManquantes: string[] = [];
+  if (positionMatricule < 0) colonnesManquantes.push('matricule');
+  if (positionNote < 0) colonnesManquantes.push('note');
+
+  const lignes: LigneImportNote[] = [];
+  for (let i = 1; i < grille.length; i++) {
+    const cellules = grille[i]!;
+    const matricule = (positionMatricule >= 0 ? (cellules[positionMatricule] ?? '') : '').trim().toUpperCase();
+    const bruteNote = (positionNote >= 0 ? (cellules[positionNote] ?? '') : '').trim().replace(',', '.');
+    const erreurs: string[] = [];
+
+    if (!matricule) erreurs.push('Matricule manquant.');
+    let valeur: number | null = null;
+    if (bruteNote !== '') {
+      const nombre = Number(bruteNote);
+      if (!Number.isFinite(nombre)) erreurs.push(`Note illisible « ${bruteNote} ».`);
+      else if (nombre < 0 || nombre > 20) erreurs.push('Note hors barème (0 à 20).');
+      else valeur = Math.round(nombre * 100) / 100;
+    }
+    lignes.push({ numero: i + 1, matricule, valeur, erreurs });
+  }
+
+  const valides = lignes.filter((l) => l.erreurs.length === 0).length;
+  return {
+    colonnesManquantes,
+    lignes,
+    total: lignes.length,
+    valides,
+    invalides: lignes.length - valides,
+  };
+}
+
+/** Modèle d'import de notes pré-rempli avec les matricules de la classe. */
+export function modeleCsvImportNotes(matricules: readonly string[]): string {
+  return ['matricule;note', ...matricules.map((m) => `${m};`)].join('\n') + '\n';
+}

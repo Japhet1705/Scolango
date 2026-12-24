@@ -38,7 +38,8 @@ plusieurs écoles sans migration.
 - **Référentiel** : `Ecole`, `AnneeScolaire`, `Cycle`, `Niveau`, `Serie`, `Classe`, `Matiere`,
   `ClasseMatiere` (coefficient + enseignant portés par le couple classe × matière).
 - **Scolarité** : `Eleve`, `Tuteur`, `EleveTuteur`, `Inscription` (élève × année × classe × statut
-  — cœur de l'historique), `Periode`, `Note`, `Presence`, `Creneau`, `EvenementDiscipline`.
+  — cœur de l'historique), `Periode`, `Note`, `Appreciation` (texte par élève × période × matière,
+  ou appréciation générale), `Presence`, `Creneau`, `EvenementDiscipline`.
 - **Finance** : `FraisScolaire`, `Echeance`, `Remise`, `Paiement` (annulation par écriture
   inverse, clé d'idempotence, numéro de reçu unique par école).
 - **Comptes & traçabilité** : `Utilisateur` (10 rôles), `RefreshToken` (haché, rotation),
@@ -113,6 +114,45 @@ Le référentiel des formulaires est exposé par `GET /api/referentiel`.
   (`@media print` dans `styles.css`) : masquage de la navigation, palette claire forcée,
   `print-color-adjust: exact`, 2 cartes par ligne et `break-inside: avoid`.
 
+### Notes, bulletins et appréciations (P3)
+
+- **Périodes** (`GET/POST/PATCH/DELETE /api/periodes`, `POST /api/periodes/:id/verrouiller`) :
+  lecture avec `notes.lire`, écriture avec `notes.verrouiller`. Le rang (`ordre`) est unique par
+  année (409 `ORDRE_EXISTANT`) ; une période qui porte des notes ou des appréciations ne peut pas
+  être supprimée (409 `PERIODE_UTILISEE`) ; le verrouillage fige notes et appréciations
+  (409 `PERIODE_VERROUILLEE`).
+- **Grille de saisie** : `GET /api/notes/grille?classeMatiereId=&periodeId=&type=` renvoie les
+  élèves actifs de la classe, la note existante pour ce type d'évaluation (`interro1`, `interro2`,
+  `devoir`, `composition`, `examen`) et les statistiques (moyenne, min, max, taux de réussite) ;
+  `PUT /api/notes/grille` enregistre un lot `{ notes: [{ eleveId, valeur | null }] }` en
+  transaction (valeur `null` = efface la note). Un enseignant n'écrit que pour les matières dont
+  il est responsable ; les rôles portant `notes.verrouiller` (censeur, directeur, admin) peuvent
+  tout saisir. Un élève hors classe est refusé (`ELEVE_HORS_CLASSE`), une note hors 0–20 aussi
+  (`VALIDATION`).
+- **Import CSV de notes** : `POST /api/notes/import` analyse le fichier dans le domaine
+  (`analyserImportNotes`, colonnes `matricule` et `note`, séparateur `;`, tabulation ou `,`),
+  résout les matricules dans la classe, ignore les lignes en erreur et les notes vides (une note
+  existante est conservée), puis enregistre les lignes valides. `modeleCsvImportNotes` génère le
+  modèle pré-rempli avec les matricules de la classe.
+- **Bulletins** (`apps/api/src/lib/evaluation.ts`) : `construireBulletinsClasse` calcule avec le
+  moteur du domaine les moyennes par matière (devoirs / compositions), la moyenne générale
+  pondérée, les rangs par matière et le rang général avec ex-aequo, la mention, les absences et
+  retards de la période, puis les statistiques de classe (moyenne, min, max, taux de réussite,
+  par matière). Routes : `GET /api/bulletins/classe/:classeId?periodeId=` (personnel
+  pédagogique), `GET /api/bulletins/:eleveId?periodeId=`, `GET /api/bulletins/mes` (parent : ses
+  enfants ; élève : lui-même). Un parent ou un élève ne voit que ses propres bulletins (403 sinon).
+- **PDF** (`apps/api/src/lib/pdf-bulletin.ts`) : `GET /api/bulletins/:eleveId/pdf` et
+  `GET /api/bulletins/classe/:classeId/pdf` produisent un PDF pdfkit (polices DejaVu embarquées
+  dans `apps/api/assets/fonts`), un élève par page : en-tête de l'école, identification, tableau
+  des matières (devoirs, composition, moyenne, points, rang, appréciation), synthèse et bloc
+  signatures. Le front télécharge ces fichiers via `telechargerFichier` (fetch authentifié puis
+  `blob`), en réutilisant le nom de fichier du `Content-Disposition`.
+- **Appréciations** : `PUT /api/bulletins/:eleveId/appreciations`
+  `{ periodeId, classeMatiereId?, texte }` — une appréciation par matière (l'enseignant de la
+  matière ou un rôle `notes.verrouiller`) et une appréciation générale de conseil (rôles
+  `notes.verrouiller`). Un texte vide supprime l'appréciation. La route met à jour l'appréciation
+  existante pour le même couple (élève, période, matière) plutôt que d'en créer une seconde.
+
 ## Gestion des erreurs
 
 Toutes les erreurs sortent au format :
@@ -133,15 +173,22 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   `/journal`.
 - **État serveur** : TanStack Query (`useDashboard`, `useEleves`, `useClasses`, `useClasse`,
   `useMatieres`, `useEleve`, `useUtilisateurs`, `useJournal`, `useEtablissement`,
-  `useReferentiel`) et mutations avec invalidation (`useCreerClasse`, `useModifierClasse`,
+  `useReferentiel`, `usePeriodes`, `useGrilleNotes`, `useBulletinsClasse`, `useBulletinEleve`,
+  `useMesBulletins`) et mutations avec invalidation (`useCreerClasse`, `useModifierClasse`,
   `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`, `useChangerStatutEleve`,
   `useImporterEleves`, `useCreerMatiere`, `useModifierMatiere`, `useSupprimerMatiere`,
-  `useCreerUtilisateur`, `useModifierUtilisateur`, `useReinitialiserMotDePasse`). Les pages
+  `useCreerUtilisateur`, `useModifierUtilisateur`, `useReinitialiserMotDePasse`,
+  `useCreerPeriode`, `useModifierPeriode`, `useVerrouillerPeriode`, `useSupprimerPeriode`,
+  `useEnregistrerNotes`, `useImporterNotes`, `useEnregistrerAppreciation`). Les pages
   sont chargées à la demande (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau de bord).
+- **Écran Notes & bulletins** (`/notes`) : onglets « Saisie des notes » (grille éditable,
+  statistiques en direct, import CSV), « Bulletins & classement » (cartes de synthèse, classement,
+  modale de bulletin avec appréciations et PDF) et « Périodes » (`notes.verrouiller`). Les comptes
+  parent / élève y voient uniquement leurs bulletins ; « Mon espace » (`/`) leur sert d'accueil.
 - **Design system** : tokens CSS (`--paper`, `--surface`, `--ink`, `--accent`…) exposés à
   Tailwind 4 via `@theme inline`, thème clair par défaut + thème sombre (`data-theme="dark"`),
-  primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, Avatar, StatCard,
-  ProgressBar, Table, Pagination, Skeleton, EmptyState, ErrorState, Alert).
+  primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, BadgeMoyenne, Avatar,
+  StatCard, ProgressBar, Table, Pagination, Skeleton, EmptyState, ErrorState, Alert, Modal).
 
 ## Décisions (ADR courts)
 
@@ -152,6 +199,6 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
 | 3 | Argon2id (@node-rs/argon2) | Recommandation OWASP 2024, binaire précompilé (pas de compilation native) |
 | 4 | `Decimal` en base | Éviter les erreurs d'arrondi sur les montants |
 | 5 | Moteur de calcul dans un package partagé | Une seule implémentation testée, utilisée par l'API et le front |
-| 6 | PDF via `@react-pdf/renderer` (phase 3) | Pas de Chromium à embarquer, rendu déterministe |
+| 6 | PDF via pdfkit + polices DejaVu embarquées (P3) | Rendu déterministe sans Chromium, dépendance légère, un élève par page |
 | 7 | Migration des données métier hors du navigateur | Le `localStorage` n'est plus la source de vérité (P1) |
 | 8 | Vite 8 + plugin-react 6 | Cohérence d'une seule version de Vite dans tout le monorepo |

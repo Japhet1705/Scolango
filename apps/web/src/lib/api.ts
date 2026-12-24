@@ -110,3 +110,57 @@ export async function apiFetch<T>(chemin: string, options: OptionsRequete = {}):
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+/**
+ * Télécharge un fichier binaire protégé (ex. bulletin PDF) via fetch authentifié,
+ * puis déclenche l'enregistrement navigateur.
+ *
+ * L'endpoint renvoie `Content-Disposition: attachment; filename="..."` : on
+ * réutilise ce nom quand il est présent, sinon `nomParDefaut`.
+ */
+export async function telechargerFichier(chemin: string, nomParDefaut: string): Promise<void> {
+  const lancer = async (): Promise<Response> =>
+    fetch(`/api${chemin}`, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      credentials: 'include',
+    });
+
+  let res: Response;
+  try {
+    res = await lancer();
+    if (res.status === 401) {
+      const utilisateur = await renouvelerSession();
+      if (utilisateur) res = await lancer();
+    }
+  } catch {
+    throw new ApiError(0, 'RESEAU', 'Serveur injoignable. Vérifiez votre connexion.');
+  }
+
+  if (!res.ok) {
+    let code = 'ERREUR';
+    let message = `Téléchargement impossible (${res.status}).`;
+    try {
+      const data = (await res.json()) as { error?: { code?: string; message?: string } };
+      if (data.error?.code) code = data.error.code;
+      if (data.error?.message) message = data.error.message;
+    } catch {
+      // corps non JSON
+    }
+    throw new ApiError(res.status, code, message);
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get('Content-Disposition') ?? '';
+  const trouve = /filename="?([^";]+)"?/i.exec(disposition);
+  const nom = trouve?.[1] ?? nomParDefaut;
+
+  const url = URL.createObjectURL(blob);
+  const lien = document.createElement('a');
+  lien.href = url;
+  lien.download = nom;
+  lien.rel = 'noopener';
+  document.body.appendChild(lien);
+  lien.click();
+  lien.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

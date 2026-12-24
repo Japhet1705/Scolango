@@ -1,4 +1,4 @@
-import type { Permission, Role } from '@scolango/domain';
+import type { Permission, Role, TypeNote } from '@scolango/domain';
 
 export interface AuthUser {
   id: string;
@@ -365,4 +365,224 @@ export interface UtilisateurCree extends UtilisateurItem {
   motDePasseGenere: string | null;
 }
 
-export type { Permission, Role };
+// ─── Phase 3 : périodes, notes, bulletins ──────────────────────────────────
+
+export type TypePeriode = 'trimestre' | 'semestre' | 'examen';
+
+export interface PeriodeItem {
+  id: string;
+  nom: string;
+  type: TypePeriode;
+  ordre: number;
+  dateDebut: string | null;
+  dateFin: string | null;
+  dateLimiteSaisie: string | null;
+  verrouillee: boolean;
+  coefficient: number;
+  nbNotes: number;
+}
+
+export interface PeriodesResponse {
+  anneeScolaireId: string | null;
+  data: PeriodeItem[];
+}
+
+export interface CreerPeriodePayload {
+  nom: string;
+  type: TypePeriode;
+  ordre?: number;
+  dateDebut?: string | null;
+  dateFin?: string | null;
+  dateLimiteSaisie?: string | null;
+  coefficient?: number;
+}
+
+export type ModifierPeriodePayload = Partial<CreerPeriodePayload>;
+
+export interface GrilleNoteEleve {
+  id: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  note: number | null;
+  noteId: string | null;
+  dateEvaluation: string | null;
+}
+
+export interface StatistiquesNotes {
+  moyenne: number | null;
+  min: number | null;
+  max: number | null;
+  nombreNotes: number;
+  tauxReussite: number | null;
+}
+
+export interface GrilleNotes {
+  classeMatiere: {
+    id: string;
+    coefficient: number;
+    matiere: { id: string; code: string; nom: string };
+    enseignant: { nom: string; prenom: string } | null;
+    classe: { id: string; nom: string };
+  };
+  periode: { id: string; nom: string; verrouillee: boolean; dateLimiteSaisie: string | null };
+  type: TypeNote;
+  types: TypeNote[];
+  eleves: GrilleNoteEleve[];
+  statistiques: StatistiquesNotes;
+  peutSaisir: boolean;
+}
+
+export interface EnregistrerNotesPayload {
+  classeMatiereId: string;
+  periodeId: string;
+  type: TypeNote;
+  notes: Array<{ eleveId: string; valeur: number | null }>;
+}
+
+export interface ImportNotesPayload {
+  classeMatiereId: string;
+  periodeId: string;
+  type: TypeNote;
+  csv: string;
+}
+
+export interface LigneImportNote {
+  numero: number;
+  matricule: string;
+  valeur: number | null;
+  eleve: { id: string; nom: string; prenom: string } | null;
+  erreurs: string[];
+}
+
+export interface RapportImportNotes {
+  colonnesManquantes: string[];
+  total: number;
+  valides: number;
+  invalides: number;
+  enregistrees: number;
+  ignorees: number;
+  lignes: LigneImportNote[];
+}
+
+export interface NoteBulletinItem {
+  id: string;
+  type: TypeNote;
+  valeur: number;
+  dateEvaluation: string | null;
+}
+
+export interface MatiereBulletinItem {
+  classeMatiereId: string;
+  matiereId: string;
+  code: string;
+  nom: string;
+  coefficient: number;
+  enseignant: string | null;
+  notes: NoteBulletinItem[];
+  moyenneDevoirs: number | null;
+  moyenneCompositions: number | null;
+  moyenne: number | null;
+  points: number | null;
+  nombreNotes: number;
+  rang: number | null;
+  appreciation: string | null;
+}
+
+export interface EleveBulletin {
+  id: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  sexe: string;
+  dateNaissance: string;
+  statut: StatutInscription;
+  matieres: MatiereBulletinItem[];
+  totalCoefficients: number;
+  totalPoints: number;
+  moyenneGenerale: number | null;
+  rang: number | null;
+  effectifClasse: number;
+  effectifEvalues: number;
+  mention: string | null;
+  appreciationGenerale: string | null;
+  absences: { total: number; justifiees: number; retards: number };
+}
+
+export interface BulletinClasseData {
+  ecole: {
+    id: string;
+    nom: string;
+    adresse: string | null;
+    ville: string | null;
+    pays: string;
+    telephone: string | null;
+    email: string | null;
+  };
+  annee: { id: string; libelle: string };
+  periode: {
+    id: string;
+    nom: string;
+    type: string;
+    ordre: number;
+    dateDebut: string | null;
+    dateFin: string | null;
+    dateLimiteSaisie: string | null;
+    verrouillee: boolean;
+  };
+  classe: { id: string; nom: string; niveau: string; serie: string | null; effectif: number };
+  matieres: Array<{
+    classeMatiereId: string;
+    code: string;
+    nom: string;
+    coefficient: number;
+    enseignant: string | null;
+  }>;
+  eleves: EleveBulletin[];
+  statistiques: {
+    moyenneClasse: number | null;
+    min: number | null;
+    max: number | null;
+    tauxReussite: number | null;
+    parMatiere: Array<{
+      classeMatiereId: string;
+      moyenne: number | null;
+      min: number | null;
+      max: number | null;
+      tauxReussite: number | null;
+    }>;
+  };
+}
+
+/** Réponse de `GET /api/bulletins/:eleveId` : le bulletin d'un seul élève. */
+export interface BulletinEleveData {
+  ecole: BulletinClasseData['ecole'];
+  annee: BulletinClasseData['annee'];
+  periode: BulletinClasseData['periode'];
+  classe: BulletinClasseData['classe'];
+  matieres: BulletinClasseData['matieres'];
+  statistiques: BulletinClasseData['statistiques'];
+  eleve: EleveBulletin;
+}
+
+export interface MesBulletins {
+  annee: { id: string; libelle: string } | null;
+  eleves: Array<{
+    id: string;
+    matricule: string;
+    nom: string;
+    prenom: string;
+    classe: { id: string; nom: string } | null;
+    statut: StatutInscription | null;
+  }>;
+  periodes: Array<{
+    id: string;
+    nom: string;
+    ordre: number;
+    dateDebut: string | null;
+    dateFin: string | null;
+    nbNotes: number;
+  }>;
+}
+
+export type { Permission, Role, TypeNote };

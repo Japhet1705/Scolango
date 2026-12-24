@@ -23,12 +23,19 @@ const dateHeure = new Intl.DateTimeFormat('fr-FR', {
   minute: '2-digit',
 });
 
+export function versDate(valeur: string | Date): Date {
+  if (valeur instanceof Date) return valeur;
+  // Les dates sans heure (« 2008-03-15 ») sont des dates calendaires : les lire en heure locale,
+  // sinon l'affichage décale d'un jour dans les fuseaux à l'ouest de UTC.
+  return /^\d{4}-\d{2}-\d{2}$/.test(valeur) ? new Date(`${valeur}T00:00:00`) : new Date(valeur);
+}
+
 export function formatDate(valeur: string | Date): string {
-  return dateCourte.format(new Date(valeur));
+  return dateCourte.format(versDate(valeur));
 }
 
 export function formatDateHeure(valeur: string | Date): string {
-  return dateHeure.format(new Date(valeur));
+  return dateHeure.format(versDate(valeur));
 }
 
 export function initiales(prenom: string, nom: string): string {
@@ -57,9 +64,55 @@ const ACTIONS_AUDIT: Record<string, string> = {
   'utilisateur.creer': 'Création d’un compte',
   'utilisateur.modifier': 'Modification d’un compte',
   'utilisateur.reinitialiser': 'Réinitialisation d’un mot de passe',
+  'periode.creer': 'Création d’une période',
+  'periode.modifier': 'Modification d’une période',
   'periode.verrouiller': 'Verrouillage d’une période',
+  'periode.deverrouiller': 'Déverrouillage d’une période',
+  'periode.supprimer': 'Suppression d’une période',
+  'notes.saisir': 'Saisie de notes',
+  'notes.importer': 'Import de notes',
+  'appreciation.enregistrer': 'Appréciation enregistrée',
   'paiements.import': 'Import de paiements',
 };
+
+const LIBELLES_TYPE_NOTE: Record<string, string> = {
+  interro1: 'Interro. 1',
+  interro2: 'Interro. 2',
+  devoir: 'Devoir',
+  composition: 'Composition',
+  examen: 'Examen',
+};
+
+export function libelleTypeNote(type: string): string {
+  return LIBELLES_TYPE_NOTE[type] ?? type;
+}
+
+const ABREGES_TYPE_NOTE: Record<string, string> = {
+  interro1: 'I1',
+  interro2: 'I2',
+  devoir: 'D',
+  composition: 'C',
+  examen: 'E',
+};
+
+export function abregeTypeNote(type: string): string {
+  return ABREGES_TYPE_NOTE[type] ?? type;
+}
+
+/** Note sur 20 sans zéro superflu : 14.5 → « 14,5 », 12 → « 12 ». */
+export function formatNote(valeur: number): string {
+  return Number.isInteger(valeur) ? String(valeur) : String(Math.round(valeur * 100) / 100).replace('.', ',');
+}
+
+const LIBELLES_TYPE_PERIODE: Record<string, string> = {
+  trimestre: 'Trimestre',
+  semestre: 'Semestre',
+  examen: 'Examen',
+};
+
+export function libelleTypePeriode(type: string): string {
+  return LIBELLES_TYPE_PERIODE[type] ?? type;
+}
 
 export function libelleAction(action: string): string {
   return ACTIONS_AUDIT[action] ?? action;

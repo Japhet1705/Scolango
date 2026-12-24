@@ -16,7 +16,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { formatNombre } from '@/lib/format';
+import { formatDecimal, formatNombre } from '@/lib/format';
 import type { RouteApp } from '@/lib/navigation';
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
@@ -260,6 +260,25 @@ export function Badge({
     >
       {children}
     </span>
+  );
+}
+
+/** Moyenne sur 20 présentée en badge coloré (vert ≥ 10, ambre ≥ 8, rouge en dessous). */
+export function BadgeMoyenne({
+  valeur,
+  className,
+  decimales = 2,
+}: {
+  valeur: number | null;
+  className?: string;
+  decimales?: number;
+}) {
+  if (valeur === null) return <span className="text-[12.5px] text-muted">—</span>;
+  const ton: Tonalite = valeur >= 10 ? 'ok' : valeur >= 8 ? 'warn' : 'danger';
+  return (
+    <Badge tone={ton} className={cx('font-mono tabular', className)}>
+      {formatDecimal(valeur, decimales)}
+    </Badge>
   );
 }
 
@@ -554,7 +573,7 @@ export function Modal({
         aria-label={titre}
         className={cx(
           'w-full rounded-lg border border-line bg-surface shadow-xl',
-          large ? 'max-w-2xl' : 'max-w-lg',
+          large ? 'max-w-3xl' : 'max-w-lg',
         )}
       >
         <header className="flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
