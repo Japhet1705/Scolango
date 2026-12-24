@@ -193,7 +193,8 @@ Le référentiel des formulaires est exposé par `GET /api/referentiel`.
   écriture est journalisée (`discipline.creer`, `discipline.modifier`, `discipline.supprimer`).
 - **Emploi du temps** (`/api/emploi-du-temps`, lecture `emploi_du_temps.lire`, écriture
   `emploi_du_temps.ecrire` pour directeur et admin) : `GET ?classeId=` ou `?enseignantId=`
-  (un élève ne peut lire que l'emploi du temps de sa classe active, sans paramètre) ; la réponse
+  (un élève reçoit toujours l'emploi du temps de sa classe active ; un `classeId` différent est
+  refusé en 403) ; la réponse
   porte `{ classe, enseignant, data }` avec les créneaux triés par jour et heure, enrichis de
   la matière, de l'enseignant et de la salle. `POST`, `PATCH /:id`, `DELETE /:id` vérifient
   d'abord l'appartenance à l'école puis, via `verifierConflits` (qui recharge les créneaux de
