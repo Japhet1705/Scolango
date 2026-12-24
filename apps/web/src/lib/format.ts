@@ -99,6 +99,11 @@ const ACTIONS_AUDIT: Record<string, string> = {
   'creneau.creer': 'Création d’un créneau',
   'creneau.modifier': 'Modification d’un créneau',
   'creneau.supprimer': 'Suppression d’un créneau',
+  'finance.paiement': 'Encaissement d’un paiement',
+  'finance.annulation': 'Annulation d’un paiement',
+  'finance.remise.creer': 'Création d’une remise',
+  'finance.remise.modifier': 'Modification d’une remise',
+  'finance.frais.modifier': 'Modification des frais d’une classe',
   'paiements.import': 'Import de paiements',
 };
 
@@ -220,4 +225,34 @@ const LIBELLES_DISCIPLINE: Record<string, string> = {
 
 export function libelleDiscipline(type: string): string {
   return LIBELLES_DISCIPLINE[type] ?? type;
+}
+
+const LIBELLES_TYPE_PAIEMENT: Record<string, string> = {
+  inscription: 'Inscription',
+  scolarite: 'Scolarité',
+  autre: 'Autre',
+};
+
+export function libelleTypePaiement(type: string): string {
+  return LIBELLES_TYPE_PAIEMENT[type] ?? type;
+}
+
+const LIBELLES_STATUT_PAIEMENT: Record<string, string> = {
+  valide: 'Validé',
+  annule: 'Annulé',
+};
+
+export function libelleStatutPaiement(statut: string): string {
+  return LIBELLES_STATUT_PAIEMENT[statut] ?? statut;
+}
+
+const LIBELLES_STATUT_ECHEANCE: Record<string, string> = {
+  payee: 'Payée',
+  partielle: 'Partielle',
+  en_retard: 'En retard',
+  a_venir: 'À venir',
+};
+
+export function libelleStatutEcheance(statut: string): string {
+  return LIBELLES_STATUT_ECHEANCE[statut] ?? statut;
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import {
   Outlet,
   createRootRoute,
@@ -62,29 +62,12 @@ const EmploiDuTempsPage = lazy(() =>
 const MonEspacePage = lazy(() =>
   import('./pages/MonEspacePage').then((m) => ({ default: m.MonEspacePage })),
 );
+const FinancePage = lazy(() =>
+  import('./pages/FinancePage').then((m) => ({ default: m.FinancePage })),
+);
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
-
-type NomPlaceholder = 'FinancePage';
-
-/** Charge à la demande un écran « phase suivante » du module Placeholders. */
-function ChargerPlaceholder({ nom }: { nom: NomPlaceholder }) {
-  const [Composant, setComposant] = useState<ComponentType | null>(null);
-
-  useEffect(() => {
-    let monte = true;
-    void import('./pages/Placeholders').then((module) => {
-      if (monte) setComposant(() => module[nom]);
-    });
-    return () => {
-      monte = false;
-    };
-  }, [nom]);
-
-  if (!Composant) return <ChargementPage />;
-  return <Composant />;
-}
 
 function ChargementPage() {
   return (
@@ -310,7 +293,7 @@ const financeRoute = createRoute({
   path: '/finance',
   component: () => (
     <Guard permission="finance.lire">
-      <ChargerPlaceholder nom="FinancePage" />
+      <FinancePage />
     </Guard>
   ),
 });

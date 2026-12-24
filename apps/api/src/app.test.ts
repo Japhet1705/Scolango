@@ -2841,3 +2841,638 @@ describe('Phase 4 : présences, discipline et emploi du temps', () => {
     }
   });
 });
+
+describe('Phase 5 : finance', () => {
+  const DATE_PAIEMENT = '2026-03-12';
+  const marqueur = (): string => `test-p5-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  async function contexteFinance() {
+    const annee = await prisma.anneeScolaire.findFirstOrThrow({
+      where: { active: true },
+      select: { id: true, ecoleId: true, libelle: true },
+    });
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaireId: annee.id },
+      select: {
+        id: true,
+        nom: true,
+        fraisScolaires: {
+          select: {
+            id: true,
+            montantInscription: true,
+            montantScolarite: true,
+            echeances: {
+              orderBy: { ordre: 'asc' },
+              select: { id: true, ordre: true, libelle: true, montant: true, dateLimite: true },
+            },
+          },
+        },
+      },
+    });
+    const inscriptions = await prisma.inscription.findMany({
+      where: { ecoleId: annee.ecoleId, classeId: classe.id, anneeScolaireId: annee.id, statut: 'actif' },
+      orderBy: [{ eleve: { nom: 'asc' } }, { eleve: { prenom: 'asc' } }],
+      select: { eleveId: true, eleve: { select: { id: true, nom: true, prenom: true, matricule: true } } },
+    });
+    return { annee, classe, eleves: inscriptions.map((i) => i.eleve) };
+  }
+
+  async function nettoyer(options: { cleIdempotence?: string; remiseId?: string | null }) {
+    if (options.cleIdempotence) {
+      await prisma.paiement.deleteMany({ where: { cleIdempotence: options.cleIdempotence } });
+    }
+    if (options.remiseId) {
+      await prisma.remise.deleteMany({ where: { id: options.remiseId } });
+    }
+  }
+
+  it('expose la situation financière par élève : cohérence, filtres et accès', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const ctx = await contexteFinance();
+
+    interface LigneSituation {
+      eleveId: string;
+      matricule: string;
+      nom: string;
+      prenom: string;
+      classe: { id: string; nom: string } | null;
+      facture: number;
+      remise: number;
+      montantDu: number;
+      paye: number;
+      solde: number;
+      statut: 'solde' | 'partiel' | 'impaye' | 'trop_percu';
+    }
+    interface SituationBody {
+      annee: { libelle: string };
+      devise: string;
+      statistiques: {
+        effectif: number;
+        factureTotale: number;
+        remisesTotales: number;
+        montantDuTotal: number;
+        encaisse: number;
+        reste: number;
+        tauxRecouvrement: number;
+        impayes: number;
+        partiels: number;
+        soldes: number;
+        tropPercus: number;
+      };
+      data: LigneSituation[];
+      pagination: { page: number; pageSize: number; total: number; totalPages: number };
+    }
+
+    const res = await app.inject({ method: 'GET', url: '/api/finance/situation?pageSize=100', headers: auth(secretaire) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as SituationBody;
+    expect(body.annee.libelle).toBe('2025-2026');
+    expect(body.devise).toBe('XOF');
+    expect(body.pagination.total).toBeGreaterThanOrEqual(32);
+    expect(body.data).toHaveLength(body.pagination.total);
+    for (const ligne of body.data) {
+      expect(ligne.montantDu).toBe(ligne.facture - ligne.remise);
+      expect(ligne.montantDu).toBeGreaterThanOrEqual(0);
+      expect(ligne.solde).toBe(ligne.montantDu - ligne.paye);
+      expect(['solde', 'partiel', 'impaye', 'trop_percu']).toContain(ligne.statut);
+      expect(ligne.classe?.nom).toBeTruthy();
+    }
+    const stats = body.statistiques;
+    expect(stats.effectif).toBe(body.pagination.total);
+    expect(stats.montantDuTotal).toBe(stats.factureTotale - stats.remisesTotales);
+    expect(stats.encaisse).toBeGreaterThan(0);
+    expect(stats.reste).toBeGreaterThan(0);
+    expect(stats.tauxRecouvrement).toBeGreaterThan(0);
+    expect(stats.tauxRecouvrement).toBeLessThanOrEqual(100);
+    expect(stats.impayes + stats.partiels + stats.soldes + stats.tropPercus).toBe(stats.effectif);
+
+    // Filtre par classe
+    const parClasse = await app.inject({
+      method: 'GET',
+      url: `/api/finance/situation?classeId=${ctx.classe.id}&pageSize=100`,
+      headers: auth(admin),
+    });
+    expect(parClasse.statusCode).toBe(200);
+    const bodyClasse = parClasse.json() as SituationBody;
+    expect(bodyClasse.pagination.total).toBe(ctx.eleves.length);
+    expect(bodyClasse.data.every((l) => l.classe?.id === ctx.classe.id)).toBe(true);
+    expect(bodyClasse.statistiques.effectif).toBe(ctx.eleves.length);
+
+    // Filtre par statut
+    const impayes = await app.inject({ method: 'GET', url: '/api/finance/situation?statut=impaye&pageSize=100', headers: auth(admin) });
+    const bodyImpayes = impayes.json() as SituationBody;
+    expect(bodyImpayes.data.every((l) => l.statut === 'impaye')).toBe(true);
+    expect(bodyImpayes.data.length).toBeGreaterThan(0);
+
+    // Recherche par matricule (accents / casse ignorés)
+    const eleve = ctx.eleves[0]!;
+    const recherche = await app.inject({
+      method: 'GET',
+      url: `/api/finance/situation?recherche=${encodeURIComponent(eleve.matricule.toLowerCase())}`,
+      headers: auth(admin),
+    });
+    const bodyRecherche = recherche.json() as SituationBody;
+    expect(bodyRecherche.data).toHaveLength(1);
+    expect(bodyRecherche.data[0]).toMatchObject({ eleveId: eleve.id, matricule: eleve.matricule });
+
+    // Accès refusés
+    expect((await app.inject({ method: 'GET', url: '/api/finance/situation' })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/api/finance/situation', headers: auth(parent) })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/finance/situation', headers: auth(prof) })).statusCode).toBe(403);
+  });
+
+  it('renvoie le dossier financier d’un élève (remise, échéances, paiements)', async () => {
+    const comptable = await jeton('comptable@le-phare.ci');
+    const remise = await prisma.remise.findFirstOrThrow({
+      where: { type: 'pourcentage', actif: true, anneeScolaire: { active: true } },
+      select: { eleveId: true, valeur: true },
+    });
+    const res = await app.inject({ method: 'GET', url: `/api/finance/eleves/${remise.eleveId}`, headers: auth(comptable) });
+    expect(res.statusCode).toBe(200);
+    const dos = res.json() as {
+      devise: string;
+      eleve: { id: string; nom: string; prenom: string; matricule: string; statutInscription: string; classe: { id: string; nom: string } };
+      frais: { montantInscription: number; montantScolarite: number; facture: number; remiseTotale: number; montantDu: number };
+      remises: Array<{ type: string; valeur: number; actif: boolean; motif: string }>;
+      echeances: Array<{ id: string; libelle: string; montant: number; dateLimite: string; ordre: number; paye: number; statut: string }>;
+      paiements: Array<{ id: string; montant: number; recuNumero: string; statut: string; echeance: { libelle: string } | null }>;
+      resume: { facture: number; remiseTotale: number; montantDu: number; paye: number; solde: number; statut: string };
+    };
+    expect(dos.eleve.classe.nom).toBe('6e A');
+    expect(dos.frais.facture).toBe(270_000);
+    expect(dos.frais.remiseTotale).toBe(Math.round((270_000 * Number(remise.valeur)) / 100));
+    expect(dos.frais.montantDu).toBe(dos.frais.facture - dos.frais.remiseTotale);
+    expect(dos.remises.some((r) => r.type === 'pourcentage' && r.actif)).toBe(true);
+    expect(dos.resume.montantDu).toBe(dos.frais.montantDu);
+    expect(dos.resume.solde).toBe(dos.resume.montantDu - dos.resume.paye);
+    expect(dos.echeances.map((e) => e.ordre)).toEqual([1, 2, 3]);
+    const totalEcheances = dos.echeances.reduce((somme, e) => somme + e.montant, 0);
+    expect(totalEcheances).toBe(240_000);
+    for (const echeance of dos.echeances) {
+      expect(['payee', 'partielle', 'en_retard', 'a_venir']).toContain(echeance.statut);
+      expect(echeance.dateLimite).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    }
+    expect(dos.paiements.length).toBeGreaterThan(0);
+    expect(dos.paiements[0]?.recuNumero).toMatch(/^REC-\d{4}-\d{5}$/);
+
+    const inconnu = await app.inject({ method: 'GET', url: '/api/finance/eleves/eleve-inconnu', headers: auth(comptable) });
+    expect(inconnu.statusCode).toBe(404);
+  });
+
+  it('encaisse un paiement, le rejoue sans doublon, génère le reçu et l’annule', async () => {
+    const comptable = await jeton('comptable@le-phare.ci');
+    const ctx = await contexteFinance();
+    const eleve = ctx.eleves[0]!;
+    const cle = marqueur();
+
+    const lireDossier = async () => {
+      const res = await app.inject({ method: 'GET', url: `/api/finance/eleves/${eleve.id}`, headers: auth(comptable) });
+      expect(res.statusCode).toBe(200);
+      return res.json() as {
+        resume: { paye: number; solde: number; statut: string };
+        echeances: Array<{ id: string; paye: number }>;
+        paiements: Array<{ id: string; montant: number; statut: string; motifAnnulation: string | null }>;
+      };
+    };
+
+    try {
+      const avant = await lireDossier();
+      const echeance = avant.echeances[0]!;
+      const payload = {
+        eleveId: eleve.id,
+        montant: 5_000,
+        type: 'scolarite',
+        datePaiement: DATE_PAIEMENT,
+        mode: 'Especes',
+        echeanceId: echeance.id,
+        cleIdempotence: cle,
+      };
+
+      const creation = await app.inject({ method: 'POST', url: '/api/finance/paiements', headers: auth(comptable), payload });
+      expect(creation.statusCode).toBe(201);
+      const paiement = creation.json() as {
+        id: string; recuNumero: string; montant: number; type: string; datePaiement: string; mode: string;
+        statut: string; eleve: { id: string }; classe: { nom: string } | null; caissier: { nom: string; prenom: string };
+        echeance: { id: string; libelle: string } | null;
+      };
+      expect(paiement.recuNumero).toMatch(/^REC-2026-\d{5}$/);
+      expect(paiement).toMatchObject({
+        montant: 5_000, type: 'scolarite', datePaiement: DATE_PAIEMENT, mode: 'Especes', statut: 'valide',
+        eleve: { id: eleve.id }, classe: { nom: '6e A' },
+      });
+      expect(paiement.echeance?.id).toBe(echeance.id);
+      expect(paiement.caissier.nom).toBeTruthy();
+
+      // Rejeu avec la même clé d'idempotence : même paiement, aucun doublon
+      const rejeu = await app.inject({ method: 'POST', url: '/api/finance/paiements', headers: auth(comptable), payload });
+      expect(rejeu.statusCode).toBe(200);
+      const rejeuBody = rejeu.json() as { id: string; recuNumero: string; dejaEnregistre: boolean };
+      expect(rejeuBody).toMatchObject({ id: paiement.id, recuNumero: paiement.recuNumero, dejaEnregistre: true });
+      expect(await prisma.paiement.count({ where: { cleIdempotence: cle } })).toBe(1);
+
+      // La situation reflète le paiement (dossier et échéance liée)
+      const apres = await lireDossier();
+      expect(apres.resume.paye).toBe(avant.resume.paye + 5_000);
+      expect(apres.resume.solde).toBe(avant.resume.solde - 5_000);
+      expect(apres.paiements.some((p) => p.id === paiement.id && p.statut === 'valide')).toBe(true);
+      expect(apres.echeances.find((e) => e.id === echeance.id)?.paye).toBe(echeance.paye + 5_000);
+
+      // Reçu PDF
+      const recu = await app.inject({ method: 'GET', url: `/api/finance/paiements/${paiement.id}/recu`, headers: auth(comptable) });
+      expect(recu.statusCode).toBe(200);
+      expect(recu.headers['content-type']).toContain('application/pdf');
+      expect(String(recu.headers['content-disposition'])).toContain('.pdf');
+      expect(recu.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+      expect(recu.rawPayload.length).toBeGreaterThan(5_000);
+
+      // Annulation (écriture inverse, le paiement reste consultable)
+      const annulation = await app.inject({
+        method: 'POST',
+        url: `/api/finance/paiements/${paiement.id}/annuler`,
+        headers: auth(comptable),
+        payload: { motif: 'Erreur de saisie' },
+      });
+      expect(annulation.statusCode).toBe(200);
+      expect(annulation.json()).toMatchObject({ id: paiement.id, statut: 'annule', motifAnnulation: 'Erreur de saisie' });
+      const encore = await app.inject({
+        method: 'POST',
+        url: `/api/finance/paiements/${paiement.id}/annuler`,
+        headers: auth(comptable),
+        payload: { motif: 'Déjà annulé' },
+      });
+      expect(encore.statusCode).toBe(409);
+      const motifCourt = await app.inject({
+        method: 'POST',
+        url: `/api/finance/paiements/${paiement.id}/annuler`,
+        headers: auth(comptable),
+        payload: { motif: 'x' },
+      });
+      expect(motifCourt.statusCode).toBe(400);
+
+      const final = await lireDossier();
+      expect(final.resume.paye).toBe(avant.resume.paye);
+      expect(final.resume.solde).toBe(avant.resume.solde);
+      const paiementAnnule = final.paiements.find((p) => p.id === paiement.id);
+      expect(paiementAnnule).toMatchObject({ statut: 'annule', motifAnnulation: 'Erreur de saisie' });
+    } finally {
+      await nettoyer({ cleIdempotence: cle });
+    }
+  });
+
+  it('valide les paiements et réserve l’encaissement aux rôles autorisés', async () => {
+    const comptable = await jeton('comptable@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const parent = await jeton('parent1@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const directeur = await jeton('directeur@le-phare.ci');
+    const ctx = await contexteFinance();
+    const eleve = ctx.eleves[0]!;
+    const base = { eleveId: eleve.id, montant: 1_000, type: 'autre', datePaiement: DATE_PAIEMENT, mode: 'Especes' };
+
+    const poster = (payload: Record<string, unknown>, token: string) =>
+      app.inject({ method: 'POST', url: '/api/finance/paiements', headers: auth(token), payload });
+
+    expect((await poster({ ...base, montant: 0 }, comptable)).statusCode).toBe(400);
+    expect((await poster({ ...base, montant: -500 }, comptable)).statusCode).toBe(400);
+    expect((await poster({ ...base, type: 'inconnu' }, comptable)).statusCode).toBe(400);
+    expect((await poster({ ...base, mode: 'Bitcoin' }, comptable)).statusCode).toBe(400);
+    expect((await poster({ ...base, datePaiement: '12/03/2026' }, comptable)).statusCode).toBe(400);
+    expect((await poster({ ...base, eleveId: 'eleve-inconnu' }, comptable)).statusCode).toBe(404);
+
+    const autreEcheance = await prisma.echeance.findFirstOrThrow({
+      where: { fraisScolaire: { classe: { nom: '5e B', anneeScolaire: { active: true } } } },
+      select: { id: true },
+    });
+    const horsClasse = await poster({ ...base, echeanceId: autreEcheance.id }, comptable);
+    expect(horsClasse.statusCode).toBe(400);
+    expect(horsClasse.json()).toMatchObject({ error: { code: 'ECHEANCE_INVALIDE' } });
+
+    // Seul le comptable (et l'admin) porte finance.encaisser
+    for (const [role, token] of [
+      ['secretaire', secretaire],
+      ['parent', parent],
+      ['enseignant', prof],
+      ['directeur', directeur],
+    ] as const) {
+      const res = await poster(base, token);
+      expect(res.statusCode, role).toBe(403);
+    }
+    expect((await app.inject({ method: 'POST', url: '/api/finance/paiements', payload: base })).statusCode).toBe(401);
+  });
+
+  it('journalise les encaissements : filtres, statistiques et statut annulé', async () => {
+    const comptable = await jeton('comptable@le-phare.ci');
+    const ctx = await contexteFinance();
+    const eleve = ctx.eleves[1]!;
+    const cle = marqueur();
+
+    interface JournalBody {
+      data: Array<{ id: string; montant: number; statut: string; mode: string; datePaiement: string; recuNumero: string; caissier: { nom: string } | null; echeance: { id: string } | null }>;
+      pagination: { total: number };
+      statistiques: { total: number; encaisse: number; nbEncaisse: number; nbAnnules: number };
+    }
+
+    try {
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/finance/paiements',
+        headers: auth(comptable),
+        payload: { eleveId: eleve.id, montant: 7_500, type: 'autre', datePaiement: '2026-02-03', mode: 'Cheque', reference: `CHQ-${cle}`, cleIdempotence: cle },
+      });
+      expect(creation.statusCode).toBe(201);
+      const paiement = creation.json() as { id: string; recuNumero: string };
+
+      const parRecu = await app.inject({ method: 'GET', url: `/api/finance/paiements?recherche=${paiement.recuNumero}`, headers: auth(comptable) });
+      expect(parRecu.statusCode).toBe(200);
+      const body = parRecu.json() as JournalBody;
+      expect(body.pagination.total).toBe(1);
+      expect(body.data[0]).toMatchObject({ id: paiement.id, montant: 7_500, statut: 'valide', mode: 'Cheque', datePaiement: '2026-02-03' });
+      expect(body.data[0]?.caissier).toBeTruthy();
+      expect(body.statistiques).toMatchObject({ total: 1, encaisse: 7_500, nbEncaisse: 1, nbAnnules: 0 });
+
+      // Filtres date + mode
+      const filtre = await app.inject({
+        method: 'GET',
+        url: `/api/finance/paiements?dateDu=2026-02-03&dateAu=2026-02-03&mode=Cheque&recherche=${paiement.recuNumero}`,
+        headers: auth(comptable),
+      });
+      expect((filtre.json() as JournalBody).data).toHaveLength(1);
+      const horsDate = await app.inject({
+        method: 'GET',
+        url: `/api/finance/paiements?dateDu=2026-02-04&recherche=${paiement.recuNumero}`,
+        headers: auth(comptable),
+      });
+      expect((horsDate.json() as JournalBody).data).toHaveLength(0);
+
+      // Annulation puis relecture : le paiement passe en statut annulé, l'encaissement retombe à zéro
+      await app.inject({
+        method: 'POST',
+        url: `/api/finance/paiements/${paiement.id}/annuler`,
+        headers: auth(comptable),
+        payload: { motif: 'Chèque rejeté' },
+      });
+      const annules = await app.inject({
+        method: 'GET',
+        url: `/api/finance/paiements?statut=annule&recherche=${paiement.recuNumero}`,
+        headers: auth(comptable),
+      });
+      const bodyAnnules = annules.json() as JournalBody;
+      expect(bodyAnnules.data).toHaveLength(1);
+      expect(bodyAnnules.data[0]?.statut).toBe('annule');
+      expect(bodyAnnules.statistiques).toMatchObject({ total: 1, encaisse: 0, nbEncaisse: 0, nbAnnules: 1 });
+
+      // Le reçu d'un paiement annulé reste téléchargeable
+      const recu = await app.inject({ method: 'GET', url: `/api/finance/paiements/${paiement.id}/recu`, headers: auth(comptable) });
+      expect(recu.statusCode).toBe(200);
+      expect(recu.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    } finally {
+      await nettoyer({ cleIdempotence: cle });
+    }
+  });
+
+  it('gère les remises : création, déduction, désactivation douce et droits', async () => {
+    const comptable = await jeton('comptable@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const ctx = await contexteFinance();
+    const remisesExistantes = await prisma.remise.findMany({
+      where: { anneeScolaire: { active: true } },
+      select: { eleveId: true },
+    });
+    const eleve = ctx.eleves.find((e) => !remisesExistantes.some((r) => r.eleveId === e.id))!;
+
+    const lire = async () => {
+      const res = await app.inject({ method: 'GET', url: `/api/finance/eleves/${eleve.id}`, headers: auth(comptable) });
+      expect(res.statusCode).toBe(200);
+      return res.json() as { frais: { facture: number; remiseTotale: number; montantDu: number } };
+    };
+
+    let remiseId: string | null = null;
+    try {
+      const avant = await lire();
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/finance/remises',
+        headers: auth(comptable),
+        payload: { eleveId: eleve.id, type: 'montant', valeur: 15_000, motif: 'Test P5 remise' },
+      });
+      expect(creation.statusCode).toBe(201);
+      const remise = creation.json() as {
+        id: string; type: string; valeur: number; motif: string; actif: boolean;
+        classe: { nom: string } | null; autorisePar: { nom: string; prenom: string } | null;
+      };
+      remiseId = remise.id;
+      expect(remise).toMatchObject({ type: 'montant', valeur: 15_000, motif: 'Test P5 remise', actif: true });
+      expect(remise.classe?.nom).toBe('6e A');
+      expect(remise.autorisePar).toBeTruthy();
+
+      const apres = await lire();
+      expect(apres.frais.remiseTotale).toBe(avant.frais.remiseTotale + 15_000);
+      expect(apres.frais.montantDu).toBe(avant.frais.montantDu - 15_000);
+
+      // Désactivation douce : la remise reste dans la liste mais n'est plus déduite
+      const desactivation = await app.inject({
+        method: 'PATCH',
+        url: `/api/finance/remises/${remise.id}`,
+        headers: auth(comptable),
+        payload: { actif: false },
+      });
+      expect(desactivation.statusCode).toBe(200);
+      expect(desactivation.json()).toMatchObject({ id: remise.id, actif: false });
+      expect((await lire()).frais.montantDu).toBe(avant.frais.montantDu);
+
+      const liste = await app.inject({ method: 'GET', url: `/api/finance/remises?actif=false`, headers: auth(comptable) });
+      expect(liste.statusCode).toBe(200);
+      const bodyListe = liste.json() as { annee: { libelle: string }; data: Array<{ id: string; actif: boolean }> };
+      expect(bodyListe.annee.libelle).toBe('2025-2026');
+      expect(bodyListe.data.find((r) => r.id === remise.id)?.actif).toBe(false);
+      expect(bodyListe.data.every((r) => r.actif === false)).toBe(true);
+
+      // Validations et permissions
+      const pourcentageTropEleve = await app.inject({
+        method: 'POST', url: '/api/finance/remises', headers: auth(comptable),
+        payload: { eleveId: eleve.id, type: 'pourcentage', valeur: 150, motif: 'Trop élevé' },
+      });
+      expect(pourcentageTropEleve.statusCode).toBe(400);
+      const motifCourt = await app.inject({
+        method: 'POST', url: '/api/finance/remises', headers: auth(comptable),
+        payload: { eleveId: eleve.id, type: 'montant', valeur: 1_000, motif: 'ab' },
+      });
+      expect(motifCourt.statusCode).toBe(400);
+      const sansDroit = await app.inject({
+        method: 'POST', url: '/api/finance/remises', headers: auth(secretaire),
+        payload: { eleveId: eleve.id, type: 'montant', valeur: 1_000, motif: 'Test P5 sans droit' },
+      });
+      expect(sansDroit.statusCode).toBe(403);
+      const vide = await app.inject({
+        method: 'PATCH', url: `/api/finance/remises/${remise.id}`, headers: auth(comptable), payload: {},
+      });
+      expect(vide.statusCode).toBe(400);
+    } finally {
+      await nettoyer({ remiseId });
+    }
+  });
+
+  it('gère les frais et échéanciers d’une classe, avec garde-fou sur les échéances payées', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const comptable = await jeton('comptable@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const ctx = await contexteFinance();
+    const frais = ctx.classe.fraisScolaires[0]!;
+    const original = {
+      montantInscription: Number(frais.montantInscription),
+      montantScolarite: Number(frais.montantScolarite),
+      echeances: frais.echeances.map((e) => ({
+        libelle: e.libelle,
+        montant: Number(e.montant),
+        dateLimite: e.dateLimite.toISOString().slice(0, 10),
+      })),
+    };
+
+    interface FraisBody {
+      annee: { libelle: string };
+      classes: Array<{
+        id: string; nom: string; effectif: number;
+        frais: { montantInscription: number; montantScolarite: number; facture: number } | null;
+        echeances: Array<{ id: string; libelle: string; montant: number; dateLimite: string; paye: number; statut: string }>;
+      }>;
+    }
+
+    const liste = await app.inject({ method: 'GET', url: '/api/finance/frais', headers: auth(secretaire) });
+    expect(liste.statusCode).toBe(200);
+    const bodyListe = liste.json() as FraisBody;
+    const classe6a = bodyListe.classes.find((c) => c.id === ctx.classe.id)!;
+    expect(classe6a.nom).toBe('6e A');
+    expect(classe6a.effectif).toBe(ctx.eleves.length);
+    expect(classe6a.frais?.facture).toBe(original.montantInscription + original.montantScolarite);
+    expect(classe6a.echeances).toHaveLength(3);
+    expect(classe6a.echeances.map((e) => e.statut)).toEqual(['payee', 'payee', 'payee']);
+    expect(classe6a.echeances[0]?.paye).toBeGreaterThan(0);
+
+    const put = (payload: Record<string, unknown>, token: string) =>
+      app.inject({ method: 'PUT', url: `/api/finance/frais/${ctx.classe.id}`, headers: auth(token), payload });
+
+    // Somme des échéances ≠ scolarité
+    const sommeIncoherente = await put(
+      { ...original, echeances: [{ libelle: 'Tranche unique', montant: 1_000, dateLimite: '2026-01-15' }] },
+      comptable,
+    );
+    expect(sommeIncoherente.statusCode).toBe(400);
+    expect(sommeIncoherente.json()).toMatchObject({ error: { code: 'VALIDATION' } });
+
+    // Supprimer une échéance qui porte des paiements : refusé avant toute écriture
+    const suppressionRefusee = await put(
+      {
+        ...original,
+        echeances: [
+          { libelle: '1re tranche', montant: 160_000, dateLimite: '2025-10-15' },
+          { libelle: '2e tranche', montant: 80_000, dateLimite: '2026-01-15' },
+        ],
+      },
+      comptable,
+    );
+    expect(suppressionRefusee.statusCode).toBe(409);
+    expect(suppressionRefusee.json()).toMatchObject({ error: { code: 'ECHEANCE_UTILISEE' } });
+
+    // Sans finance.gerer
+    expect((await put(original, secretaire)).statusCode).toBe(403);
+
+    // Modification valide puis restauration
+    const modifie = {
+      montantInscription: original.montantInscription + 5_000,
+      montantScolarite: original.montantScolarite,
+      echeances: original.echeances.map((e, index) =>
+        index === 0 ? { ...e, libelle: '1re tranche (septembre)', dateLimite: '2025-10-20' } : e,
+      ),
+    };
+    try {
+      const maj = await put(modifie, admin);
+      expect(maj.statusCode).toBe(200);
+      const bodyMaj = maj.json() as {
+        classeId: string;
+        frais: { montantInscription: number; montantScolarite: number; facture: number };
+        echeances: Array<{ id: string; libelle: string; dateLimite: string; paye: number }>;
+      };
+      expect(bodyMaj.classeId).toBe(ctx.classe.id);
+      expect(bodyMaj.frais).toMatchObject({
+        montantInscription: original.montantInscription + 5_000,
+        montantScolarite: original.montantScolarite,
+      });
+      expect(bodyMaj.frais.facture).toBe(original.montantInscription + 5_000 + original.montantScolarite);
+      expect(bodyMaj.echeances[0]).toMatchObject({ libelle: '1re tranche (septembre)', dateLimite: '2025-10-20' });
+      expect(bodyMaj.echeances[0]?.id).toBe(frais.echeances[0]?.id);
+      expect(bodyMaj.echeances[0]?.paye).toBeGreaterThan(0);
+    } finally {
+      const restauration = await put(original, comptable);
+      expect(restauration.statusCode).toBe(200);
+    }
+
+    const restaure = await app.inject({ method: 'GET', url: '/api/finance/frais', headers: auth(admin) });
+    const c6a = (restaure.json() as FraisBody).classes.find((c) => c.id === ctx.classe.id)!;
+    expect(c6a.frais?.facture).toBe(original.montantInscription + original.montantScolarite);
+    expect(c6a.echeances[0]?.libelle).toBe(original.echeances[0]?.libelle);
+    expect(c6a.echeances[0]?.dateLimite).toBe(original.echeances[0]?.dateLimite);
+  });
+
+  it('sert la situation financière des enfants aux parents uniquement', async () => {
+    const parent1 = await jeton('parent1@le-phare.ci');
+    const parent2 = await jeton('parent2@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const eleve1 = await jeton('eleve1@le-phare.ci');
+
+    interface MesBody {
+      annee: { libelle: string };
+      devise: string;
+      eleves: Array<{
+        eleveId: string; nom: string; prenom: string; classe: { id: string; nom: string } | null;
+        resume: { facture: number; remiseTotale: number; montantDu: number; paye: number; solde: number; statut: string };
+        echeances: Array<{ statut: string; montant: number; paye: number }>;
+        derniersPaiements: Array<{ recuNumero: string; montant: number; statut: string }>;
+      }>;
+    }
+
+    const res = await app.inject({ method: 'GET', url: '/api/finance/mes', headers: auth(parent1) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as MesBody;
+    expect(body.annee.libelle).toBe('2025-2026');
+    expect(body.devise).toBe('XOF');
+    expect(body.eleves.length).toBeGreaterThanOrEqual(1);
+    for (const enfant of body.eleves) {
+      expect(enfant.resume.solde).toBe(enfant.resume.montantDu - enfant.resume.paye);
+      expect(enfant.resume.montantDu).toBe(enfant.resume.facture - enfant.resume.remiseTotale);
+      expect(['solde', 'partiel', 'impaye', 'trop_percu']).toContain(enfant.resume.statut);
+      expect(enfant.echeances.length).toBeGreaterThan(0);
+      for (const echeance of enfant.echeances) {
+        expect(['payee', 'partielle', 'en_retard', 'a_venir']).toContain(echeance.statut);
+      }
+    }
+    const aya = body.eleves.find((e) => e.nom === 'Kouadio');
+    expect(aya).toMatchObject({ prenom: 'Aya', classe: { nom: '6e A' } });
+    expect(aya?.derniersPaiements.length).toBeGreaterThan(0);
+    expect(aya?.derniersPaiements[0]?.recuNumero).toMatch(/^REC-\d{4}-\d{5}$/);
+
+    const second = await app.inject({ method: 'GET', url: '/api/finance/mes', headers: auth(parent2) });
+    expect(second.statusCode).toBe(200);
+    const body2 = second.json() as MesBody;
+    const aicha = body2.eleves.find((e) => e.nom === 'Diallo');
+    expect(aicha).toMatchObject({ prenom: 'Aïcha', classe: { nom: '2nde C' } });
+    expect(aicha?.resume.paye).toBeGreaterThan(0);
+
+    expect((await app.inject({ method: 'GET', url: '/api/finance/mes', headers: auth(secretaire) })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/finance/mes', headers: auth(eleve1) })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/finance/mes' })).statusCode).toBe(401);
+
+    // Un parent télécharge les reçus de ses propres enfants uniquement.
+    const paiementAya = await prisma.paiement.findFirstOrThrow({
+      where: { statut: 'valide', eleve: { nom: 'Kouadio', prenom: 'Aya' } },
+      select: { id: true },
+    });
+    const recuParent = await app.inject({ method: 'GET', url: `/api/finance/paiements/${paiementAya.id}/recu`, headers: auth(parent1) });
+    expect(recuParent.statusCode).toBe(200);
+    expect(recuParent.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+    const recuAutreParent = await app.inject({ method: 'GET', url: `/api/finance/paiements/${paiementAya.id}/recu`, headers: auth(parent2) });
+    expect(recuAutreParent.statusCode).toBe(403);
+  });
+});

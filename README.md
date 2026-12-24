@@ -4,13 +4,13 @@
 Élèves, classes, notes, présences, finance et pilotage — servis par une API unique, pensés pour
 plusieurs postes et pour l'impression.
 
-> **État : phases 1 (Socle), 2 (Référentiel & élèves), 3 (Notes & bulletins) et 4 (Vie scolaire)
-> livrées.** Connexion, rôles et permissions, API, base PostgreSQL, design system, seed réaliste,
-> écrans Élèves / Classes / Matières / Cartes scolaires / Établissement / Utilisateurs / Journal
-> d'audit, création et modification de classes, inscription et modification d'élèves, import CSV,
-> gestion des comptes, **notes, périodes, bulletins PDF et appréciations**, **appel, suivi des
-> absences, discipline et emploi du temps**. L'écran Finance (P5) est annoncé dans le menu avec sa
-> phase.
+> **État : phases 1 (Socle), 2 (Référentiel & élèves), 3 (Notes & bulletins), 4 (Vie scolaire) et
+> 5 (Finance) livrées.** Connexion, rôles et permissions, API, base PostgreSQL, design system, seed
+> réaliste, écrans Élèves / Classes / Matières / Cartes scolaires / Établissement / Utilisateurs /
+> Journal d'audit, création et modification de classes, inscription et modification d'élèves, import
+> CSV, gestion des comptes, **notes, périodes, bulletins PDF et appréciations**, **appel, suivi des
+> absences, discipline et emploi du temps**, **situation des paiements, encaissements avec reçus PDF,
+> remises et échéanciers par classe**. Restent les phases 6 (Pilotage & clôture) et 7 (Finitions).
 
 ---
 
@@ -27,16 +27,17 @@ plusieurs postes et pour l'impression.
 | Évaluation | Notes & bulletins | Saisie par classe, matière, période et type d'évaluation (grille avec statistiques en direct, enchaînement au clavier, import CSV avec rapport ligne par ligne), **périodes** (création, modification, verrouillage, suppression protégée), **bulletins** individuels et de toute la classe en **PDF** (un élève par page), classement avec rangs ex-aequo et mentions, **appréciations** par matière et synthèse du conseil de classe |
 | Vie scolaire | Présences | **Appel** d'une classe par date et par séance (journée ou créneau de l'emploi du temps) : statut par élève (présent / absent / retard), motif et justification, compteurs en direct, « tout présent », enregistrement idempotent. **Suivi des absences** par classe et période : taux de présence, absences justifiées / non justifiées, retards, détail par élève avec bascule de justification. **Discipline** : avertissement, blâme, exclusion, autre — motif, sanction, durée, filtre par classe, création / modification / suppression (un enseignant ne gère que ses propres faits) |
 | Vie scolaire | Emploi du temps | Grille hebdomadaire par **classe** ou par **enseignant** (l'élève ne voit que sa classe), création / modification / suppression de créneaux avec détection des conflits de classe, d'enseignant et de salle |
-| Espace personnel | Mon espace / Notes & bulletins / Présences | Pour les comptes parent et élève : bulletins de l'année en cours, par enfant et par période, avec téléchargement PDF, et **assiduité** (taux de présence, absences justifiées ou non, retards, dernières absences) ; l'emploi du temps est consultable par l'élève |
+| Finance | Comptabilité | **Situation des paiements** par élève (facturé, remises, net à payer, encaissé, solde, statut ; filtres classe / statut / recherche, statistiques de recouvrement), **dossier financier** (échéancier, remises, paiements, reçus PDF), **encaissements** (création avec clé d'idempotence et numéro de reçu séquentiel `REC-AAAA-NNNNN`, reçu de paiement PDF A5 avec montant en lettres, annulation motivée sans suppression), **remises** (montant ou pourcentage, activation / désactivation, déduction plafonnée au facturé), **frais & échéanciers par classe** (montants, tranches, contrôle somme = scolarité, échéance payée non supprimable) |
+| Espace personnel | Mon espace / Notes & bulletins / Présences | Pour les comptes parent et élève : bulletins de l'année en cours, par enfant et par période, avec téléchargement PDF, et **assiduité** (taux de présence, absences justifiées ou non, retards, dernières absences) ; l'emploi du temps est consultable par l'élève ; les **parents** suivent en plus la **situation financière** (frais, échéancier, paiements, reçus PDF) |
 | Administration | Établissement | Identité de l'école, années scolaires |
 | Administration | Utilisateurs | Comptes, rôles, spécialités, dernier accès, **création de compte** (mot de passe temporaire généré et affiché une seule fois), **modification** (rôle, spécialité, activation/désactivation), **réinitialisation de mot de passe** (sessions révoquées) |
 | Administration | Journal d'audit | Connexions, échecs de connexion, actions sensibles (paginé) |
 
 Les rôles `parent` et `eleve` accèdent à « Mon espace », « Notes & bulletins » et « Présences » :
 ils consultent les bulletins et l'assiduité de leurs enfants (ou les leurs) et téléchargent les
-bulletins en PDF ; l'élève voit en plus son emploi du temps. La situation financière y arrivera
-avec P5. Chaque écran et chaque route API vérifie les permissions déclarées dans
-`packages/domain/src/rbac.ts`.
+bulletins en PDF ; l'élève voit en plus son emploi du temps, et les parents consultent la situation
+financière et les reçus de leurs enfants (écran « Scolarité »). Chaque écran et chaque route API
+vérifie les permissions déclarées dans `packages/domain/src/rbac.ts`.
 
 ## Stack
 
@@ -107,13 +108,14 @@ L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo
 
 ## Tests
 
-- **Domaine** (`packages/domain`) : 107 tests, 98,4 % des lignes, 90,9 % des branches —
+- **Domaine** (`packages/domain`) : 119 tests, 98,6 % des lignes, 91,9 % des branches —
   moyennes pondérées, rangs avec ex-aequo, mentions, décisions de fin d'année, remises,
   soldes, numérotation, matrice de permissions, analyse d'un fichier CSV d'import
   (séparateurs, guillemets, dates françaises, erreurs par ligne, doublons), jours ouvrés,
   taux de présence, comptage d'assiduité, durée et chevauchement de créneaux, détection des
-  conflits d'emploi du temps.
-- **API** (`apps/api`) : 49 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
+  conflits d'emploi du temps, statut d'échéance (payée, partielle, en retard, à venir),
+  montants en lettres pour les reçus.
+- **API** (`apps/api`) : 57 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
   connexion, verrouillage après 5 échecs, rotation et révocation des sessions, RBAC par rôle,
   pagination et filtres des élèves, dossier élève et situation financière, référentiel,
   création/modification/suppression de classe (matières, frais, doublons, séries incohérentes,
@@ -123,7 +125,10 @@ L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo
   bulletins et appréciations, appel (journée et créneau, isolement des séances, mise à jour),
   suivi et justification des absences, accès « mes présences » parent / élève, discipline
   (création, filtre classe, droits de l'enseignant), emploi du temps (conflits classe /
-  enseignant / salle, lecture par classe ou enseignant), tableau de bord.
+  enseignant / salle, lecture par classe ou enseignant), **finance** (situation cohérente et
+  filtres, dossier avec remise, encaissement + rejeu idempotent + reçu PDF + annulation,
+  validations et rôles autorisés, journal des encaissements, remises, frais et échéanciers
+  avec échéance payée protégée, situation parent et accès aux reçus), tableau de bord.
 
 Les tests d'intégration ont besoin d'une base dédiée (migrations + seed appliqués) :
 
@@ -146,12 +151,12 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 │   │   └── src/
 │   │       ├── lib/          # crypto (Argon2id), jwt, erreurs, validation, audit
 │   │       ├── plugins/      # authenticate + requirePermission
-│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, matieres, eleves, notes, periodes, bulletins, presences, discipline, emploi-du-temps, dashboard, journal, utilisateurs
+│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, matieres, eleves, notes, periodes, bulletins, presences, discipline, emploi-du-temps, finance, dashboard, journal, utilisateurs
 │   └── web/                  # React 19 + Vite + Tailwind 4 + TanStack
 │       └── src/
-│           ├── components/   # design system (ui.tsx), AppShell, Guard, FormulaireClasse, CarteEleve, evaluation/, vie-scolaire/
+│           ├── components/   # design system (ui.tsx), AppShell, Guard, FormulaireClasse, CarteEleve, evaluation/, vie-scolaire/, finance/
 │           ├── lib/          # client API, auth, requêtes, formats, navigation
-│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève, Modifier, Import), Fiche élève (+ Carte), Classes (+ Nouvelle, Modifier), Matières, Cartes scolaires, Notes & bulletins, Présences, Emploi du temps, Mon espace, Utilisateurs, Journal, Établissement, placeholders
+│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève, Modifier, Import), Fiche élève (+ Carte), Classes (+ Nouvelle, Modifier), Matières, Cartes scolaires, Notes & bulletins, Présences, Emploi du temps, Comptabilité, Mon espace, Utilisateurs, Journal, Établissement
 ├── packages/
 │   ├── domain/               # règles métier pures + schémas Zod + permissions (partagé API/front)
 │   └── db/                   # schéma Prisma, migrations, seed
@@ -185,7 +190,7 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 | P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **livrée** — import CSV compatible Excel/LibreOffice, cartes scolaires imprimables ; restent la réinscription / le changement de classe (avec P6) et la photo élève |
 | P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | **livrée** — grille de saisie et import CSV, périodes verrouillables, bulletins individuels et de classe en PDF (pdfkit), appréciations par matière et synthèse du conseil, espace parent / élève ; restent les appréciations assistées par IA (P7) |
 | P4 — Vie scolaire | présences, discipline, emploi du temps | **livrée** — appel par journée ou créneau (présent / absent / retard, motif, justification), suivi des absences par classe et période avec bascule de justification, discipline (avertissement, blâme, exclusion, autre) avec sanction et durée, emploi du temps par classe ou enseignant avec détection des conflits ; espaces parent / élève : assiduité et emploi du temps |
-| P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | à venir |
+| P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | **livrée** — frais et échéanciers par classe, remises (montant / pourcentage), encaissements avec clé d'idempotence et numéro de reçu séquentiel, reçu PDF A5 avec montant en lettres, annulation motivée (écriture inverse), journal des encaissements filtrable, dossier financier par élève, situation financière et reçus côté parent ; restent les relances d'impayés (P6) |
 | P6 — Pilotage & clôture | statistiques avancées, clôture d'année transactionnelle, archives | à venir |
 | P7 — Finitions | assistant IA, impression, PWA, déploiement | à venir |
 

@@ -398,3 +398,102 @@ export const emploiDuTempsQuerySchema = z.object({
   classeId: z.string().min(1).max(60).optional(),
   enseignantId: z.string().min(1).max(60).optional(),
 });
+
+// ─── Finance : situation, encaissements, remises, frais ─────────────────────
+
+export const modePaiementSchema = z.enum(['Wave', 'OrangeMoney', 'MTN', 'Especes', 'Cheque', 'Virement']);
+export const typePaiementSchema = z.enum(['inscription', 'scolarite', 'autre']);
+export const statutSoldeSchema = z.enum(['solde', 'partiel', 'impaye', 'trop_percu']);
+
+export const situationQuerySchema = paginationSchema.extend({
+  classeId: z.string().min(1).max(60).optional(),
+  statut: statutSoldeSchema.optional(),
+  recherche: z.string().trim().max(80).optional(),
+});
+export type SituationQuery = z.infer<typeof situationQuerySchema>;
+
+export const paiementsQuerySchema = paginationSchema.extend({
+  classeId: z.string().min(1).max(60).optional(),
+  mode: modePaiementSchema.optional(),
+  statut: z.enum(['valide', 'annule']).optional(),
+  dateDu: dateIsoSchema.optional(),
+  dateAu: dateIsoSchema.optional(),
+  recherche: z.string().trim().max(80).optional(),
+});
+export type PaiementsQuery = z.infer<typeof paiementsQuerySchema>;
+
+export const creerPaiementSchema = z.object({
+  eleveId: z.string().min(1, 'Élève manquant.'),
+  montant: z.coerce.number().positive('Le montant doit être supérieur à zéro.').max(1_000_000_000),
+  type: typePaiementSchema,
+  datePaiement: dateIsoSchema,
+  mode: modePaiementSchema,
+  reference: z.string().trim().max(80).nullable().optional(),
+  echeanceId: z.string().min(1).max(60).nullable().optional(),
+  cleIdempotence: z.string().trim().min(8, 'Clé d’idempotence trop courte.').max(80).optional(),
+});
+export type CreerPaiementInput = z.infer<typeof creerPaiementSchema>;
+
+export const annulerPaiementSchema = z.object({
+  motif: z.string().trim().min(3, 'Le motif est requis (3 caractères minimum).').max(300),
+});
+
+export const remisesQuerySchema = z.object({
+  classeId: z.string().min(1).max(60).optional(),
+  eleveId: z.string().min(1).max(60).optional(),
+  actif: z.enum(['true', 'false']).optional(),
+});
+
+export const creerRemiseSchema = z
+  .object({
+    eleveId: z.string().min(1, 'Élève manquant.'),
+    type: z.enum(['montant', 'pourcentage']),
+    valeur: z.coerce.number().positive('La valeur de la remise doit être positive.').max(100_000_000),
+    motif: z.string().trim().min(3, 'Le motif est requis (3 caractères minimum).').max(200),
+  })
+  .superRefine((remise, ctx) => {
+    if (remise.type === 'pourcentage' && remise.valeur > 100) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['valeur'],
+        message: 'Un pourcentage ne peut pas dépasser 100.',
+      });
+    }
+  });
+export type CreerRemiseInput = z.infer<typeof creerRemiseSchema>;
+
+export const modifierRemiseSchema = z
+  .object({
+    actif: z.boolean().optional(),
+    valeur: z.coerce.number().positive('La valeur de la remise doit être positive.').max(100_000_000).optional(),
+    motif: z.string().trim().min(3, 'Le motif est requis (3 caractères minimum).').max(200).optional(),
+  })
+  .refine((remise) => remise.actif !== undefined || remise.valeur !== undefined || remise.motif !== undefined, {
+    message: 'Aucune modification à enregistrer.',
+  });
+export type ModifierRemiseInput = z.infer<typeof modifierRemiseSchema>;
+
+export const echeanceInputSchema = z.object({
+  libelle: z.string().trim().min(1, 'Le libellé est requis.').max(60),
+  montant: z.coerce.number().min(0, 'Montant négatif interdit.').max(1_000_000_000),
+  dateLimite: dateIsoSchema,
+});
+
+export const modifierFraisSchema = z
+  .object({
+    montantInscription: z.coerce.number().min(0, 'Montant négatif interdit.').max(1_000_000_000),
+    montantScolarite: z.coerce.number().min(0, 'Montant négatif interdit.').max(1_000_000_000),
+    echeances: z.array(echeanceInputSchema).max(12, '12 échéances au maximum.').optional(),
+  })
+  .superRefine((frais, ctx) => {
+    if (!frais.echeances) return;
+    const total = frais.echeances.reduce((somme, echeance) => somme + echeance.montant, 0);
+    if (Math.abs(total - frais.montantScolarite) > 0.005) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['echeances'],
+        message: 'La somme des échéances doit être égale au montant de la scolarité.',
+      });
+    }
+  });
+export type ModifierFraisInput = z.infer<typeof modifierFraisSchema>;

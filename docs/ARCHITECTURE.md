@@ -15,8 +15,8 @@ PostgreSQL 16+
 
 - **`packages/domain`** ne dépend ni de la base, ni de React : ce sont des fonctions pures
   (`calculerMoyenneMatiere`, `calculerMoyenneGenerale`, `calculerClassement`, `decisionFinAnnee`,
-  `montantDu`, `solde`, `tauxRecouvrement`, `formatMatricule`, `formatRecu`, `can`, …) et des
-  schémas Zod partagés. Couverture : 100 % des lignes.
+  `montantDu`, `solde`, `statutEcheance`, `tauxRecouvrement`, `nombreEnLettres`, `formatMatricule`,
+  `formatRecu`, `can`, …) et des schémas Zod partagés. Couverture : 98,6 % des lignes.
 - **`packages/db`** contient l'unique schéma Prisma, les migrations et le seed. Le client est
   construit par la fonction `createPrismaClient(connectionString)` : l'application l'injecte,
   les tests peuvent fournir une autre base.
@@ -203,6 +203,65 @@ Le référentiel des formulaires est exposé par `GET /api/referentiel`.
   Zod `creneauSchema` impose jour 1–6, heures `HH:MM` et `heureFin > heureDebut`. La suppression
   d'un créneau laisse les présences déjà saisies sur ce créneau (rattachées à la journée).
 
+### Finance — situation, encaissements, remises et frais (P5)
+
+- **Règles pures** (`packages/domain/src/finance.ts`) : `montantFacture`, `montantRemise`
+  (pourcentage ou montant, plafonné au facturé), `montantDu`, `totalPaye` (les paiements annulés
+  sont ignorés), `solde`, `statutSolde` (`solde`, `partiel`, `impaye`, `trop_percu`),
+  `tauxRecouvrement`, `statutEcheance` (`payee`, `partielle`, `en_retard`, `a_venir`),
+  `nombreEnLettres` / `montantEnLettres` (règles françaises : « deux cent cinquante mille »,
+  « quatre-vingts », « soixante et onze ») et `formatRecu` (`REC-AAAA-NNNNN`).
+- **Situation des paiements** : `GET /api/finance/situation?classeId=&statut=&recherche=&page=&pageSize=`
+  (personnel, `personnelFinance`) agrège pour chaque élève actif de l'année : frais de sa classe,
+  remises actives, paiements validés → `facture`, `remise`, `montantDu`, `paye`, `solde`, `statut`.
+  Les filtres (classe, statut, recherche insensible aux accents sur nom / prénom / matricule)
+  s'appliquent avant la pagination ; les statistiques (facturé, remises, net à payer, encaissé,
+  reste, taux de recouvrement, nombre d'impayés / partiels / soldés / trop-perçus) sont calculées
+  sur la sélection courante. Tri par solde décroissant puis nom.
+- **Dossier financier** : `GET /api/finance/eleves/:eleveId` renvoie l'identité et la classe de
+  l'élève, les frais de la classe, les remises (actives et inactives), les échéances de la classe
+  avec le montant reçu par échéance et son statut, les paiements (validés et annulés) avec le
+  caissier et l'échéance, et le résumé `{ facture, remiseTotale, montantDu, paye, solde, statut }`.
+- **Encaissements** : `POST /api/finance/paiements` (`finance.encaisser` — comptable et admin) :
+  `{ eleveId, montant, type, datePaiement, mode, reference?, echeanceId?, cleIdempotence? }`.
+  L'élève doit avoir une inscription active sur l'année (`ELEVE_NON_INSCRIT`, 400) et l'échéance,
+  si fournie, appartenir aux frais de sa classe (`ECHEANCE_INVALIDE`, 400). Dans une transaction :
+  la séquence `RECU:AAAA` est incrémentée (`Sequence`, `upsert` atomique), le numéro
+  `REC-AAAA-NNNNN` est calculé (`formatRecu`, année de la date de paiement) et le paiement est créé
+  (`caissierId` = auteur). Une clé d'idempotence déjà vue (même école) renvoie 200 avec le paiement
+  existant (`dejaEnregistre: true`) sans nouvelle écriture — y compris en cas de course sur l'index
+  unique. `POST /api/finance/paiements/:id/annuler` `{ motif }` (3–300 caractères) pose
+  `statut = annule`, `annuleLe`, `annuleParId` et `motifAnnulation` ; un paiement déjà annulé
+  renvoie 409. Aucune suppression dure : le paiement annulé reste dans le journal et n'est plus
+  compté dans les encaissements. Chaque opération est journalisée (`finance.paiement`,
+  `finance.annulation`).
+- **Journal des encaissements** : `GET /api/finance/paiements?classeId=&mode=&statut=&dateDu=&dateAu=&recherche=&page=&pageSize=`
+  (personnel) : liste paginée triée par date de paiement décroissante, avec élève, classe, objet
+  (type + échéance), mode, référence, caissier, montant, statut, motif d'annulation ; statistiques
+  de la sélection (`total`, `encaisse`, `nbEncaisse`, `nbAnnules`).
+- **Reçu PDF** : `GET /api/finance/paiements/:id/recu` (`finance.lire`) produit un reçu A5 pdfkit
+  (`apps/api/src/lib/pdf-recu.ts`) : en-tête de l'école, numéro et date, bloc élève, objet, mode,
+  caissier, montant réglé, montant en lettres, signatures, pied de page ; un bandeau rouge
+  « PAIEMENT ANNULÉ » est ajouté pour un paiement annulé. Un compte parent ne télécharge que les
+  reçus de ses propres enfants (403 sinon), le personnel voit tous les reçus de l'école.
+- **Remises** : `GET /api/finance/remises?classeId=&eleveId=&actif=` (personnel),
+  `POST /api/finance/remises` et `PATCH /api/finance/remises/:id` (`finance.gerer` — comptable et
+  admin). Champs : `type` (`montant` | `pourcentage`), `valeur` (> 0, ≤ 100 pour un pourcentage),
+  `motif` (3–200 caractères), `actif`. La désactivation est douce (`actif: false`) : la remise
+  reste dans l'historique mais n'est plus déduite. `autoriseParId` = auteur de la création.
+- **Frais et échéanciers** : `GET /api/finance/frais` (personnel) liste les classes de l'année avec
+  leurs frais (`montantInscription`, `montantScolarite`, `facture`), leurs échéances (montant reçu
+  par échéance, statut, date limite) et leur effectif. `PUT /api/finance/frais/:id` (`finance.gerer`,
+  `id` = classe) : `{ montantInscription, montantScolarite, echeances?: [{ libelle, montant, dateLimite }] }`.
+  Le schéma Zod impose que la somme des échéances égale la scolarité (`VALIDATION`, 400). Les
+  échéances sont réconciliées par `ordre` (mise à jour en place, création des nouvelles, suppression
+  des échéances en trop) ; une échéance qui porte des paiements ne peut pas être supprimée
+  (`ECHEANCE_UTILISEE`, 409, vérifié avant toute écriture). `frais` est créé par `upsert` si la
+  classe n'en avait pas. Audit `finance.frais.modifier`.
+- **Espace parent** : `GET /api/finance/mes` (rôle `parent` uniquement) renvoie, pour chaque enfant
+  inscrit sur l'année, le résumé (`facture`, `remiseTotale`, `montantDu`, `paye`, `solde`, `statut`),
+  l'échéancier avec les montants reçus et les six derniers paiements.
+
 ## Gestion des erreurs
 
 Toutes les erreurs sortent au format :
@@ -225,16 +284,18 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   `useMatieres`, `useEleve`, `useUtilisateurs`, `useJournal`, `useEtablissement`,
   `useReferentiel`, `usePeriodes`, `useGrilleNotes`, `useBulletinsClasse`, `useBulletinEleve`,
   `useMesBulletins`, `useAppel`, `useSuiviPresences`, `usePresenceEleve`, `useMesPresences`,
-  `useDiscipline`, `useEmploiDuTemps`) et mutations avec invalidation (`useCreerClasse`,
-  `useModifierClasse`, `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`,
+  `useDiscipline`, `useEmploiDuTemps`, `useSituationFinanciere`, `useDossierFinancier`,
+  `usePaiements`, `useRemises`, `useFraisClasses`, `useMesFinances`) et mutations avec invalidation
+  (`useCreerClasse`, `useModifierClasse`, `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`,
   `useChangerStatutEleve`, `useImporterEleves`, `useCreerMatiere`, `useModifierMatiere`,
   `useSupprimerMatiere`, `useCreerUtilisateur`, `useModifierUtilisateur`,
   `useReinitialiserMotDePasse`, `useCreerPeriode`, `useModifierPeriode`, `useVerrouillerPeriode`,
   `useSupprimerPeriode`, `useEnregistrerNotes`, `useImporterNotes`, `useEnregistrerAppreciation`,
   `useEnregistrerAppel`, `useJustifierPresence`, `useCreerDiscipline`, `useModifierDiscipline`,
-  `useSupprimerDiscipline`, `useCreerCreneau`, `useModifierCreneau`, `useSupprimerCreneau`). Les
-  pages sont chargées à la demande (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau
-  de bord).
+  `useSupprimerDiscipline`, `useCreerCreneau`, `useModifierCreneau`, `useSupprimerCreneau`,
+  `useEncaisserPaiement`, `useAnnulerPaiement`, `useCreerRemise`, `useModifierRemise`,
+  `useModifierFrais`). Les pages sont chargées à la demande (chunks séparés ; Recharts n'est
+  téléchargé qu'avec le tableau de bord).
 - **Écran Notes & bulletins** (`/notes`) : onglets « Saisie des notes » (grille éditable,
   statistiques en direct, import CSV), « Bulletins & classement » (cartes de synthèse, classement,
   modale de bulletin avec appréciations et PDF) et « Périodes » (`notes.verrouiller`). Les comptes
@@ -255,6 +316,18 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   `emploi_du_temps.ecrire`, formulaire de créneau (classe, matière, enseignant pré-rempli depuis
   la matière, jour, heures, salle) affichant en tête de formulaire les conflits renvoyés par
   l'API. Un parent n'a pas accès à l'écran (403 API, entrée absente du menu).
+- **Écran Comptabilité** (`/finance`) : pour le personnel ayant `finance.lire`, quatre onglets —
+  « Situation des paiements » (`SituationPanel` : quatre cartes de statistiques, filtres classe /
+  statut / recherche, tableau par élève avec solde coloré et statut, boutons Dossier et Encaisser),
+  « Encaissements » (`PaiementsPanel` : filtres date / mode / statut / classe / recherche, bandeau
+  d'encaissements, journal avec téléchargement du reçu et annulation motivée),
+  « Remises » (`RemisesPanel` : liste, création, désactivation / réactivation) et « Frais &
+  échéances » (`FraisPanel` : cartes par classe, formulaire de frais et d'échéancier avec contrôle
+  de somme en direct et « Répartir en 3 tranches »). Les modales `PaiementModal` (clé d'idempotence
+  générée à l'ouverture, écran de succès avec numéro de reçu et nouveau solde) et
+  `DossierFinancierModal` (résumé, échéancier, remises, paiements avec reçus PDF) complètent
+  l'écran. Un compte **parent** voit sur `/finance` et dans « Mon espace » le panneau
+  `MesFinancesPanel` (situation, échéancier, derniers paiements et reçus de ses enfants).
 - **Design system** : tokens CSS (`--paper`, `--surface`, `--ink`, `--accent`…) exposés à
   Tailwind 4 via `@theme inline`, thème clair par défaut + thème sombre (`data-theme="dark"`),
   primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, BadgeMoyenne, Avatar,

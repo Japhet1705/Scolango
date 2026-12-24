@@ -770,4 +770,220 @@ export interface CreerCreneauPayload {
   salle?: string | null;
 }
 
+// ─── Finance (P5) ────────────────────────────────────────────────────────────
+
+export type StatutSolde = 'solde' | 'partiel' | 'impaye' | 'trop_percu';
+export type StatutEcheance = 'payee' | 'partielle' | 'en_retard' | 'a_venir';
+export type ModePaiement = 'Wave' | 'OrangeMoney' | 'MTN' | 'Especes' | 'Cheque' | 'Virement';
+export type TypePaiement = 'inscription' | 'scolarite' | 'autre';
+
+export interface SituationFinanciereLigne {
+  eleveId: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  sexe: string;
+  classe: { id: string; nom: string } | null;
+  facture: number;
+  remise: number;
+  montantDu: number;
+  paye: number;
+  solde: number;
+  statut: StatutSolde;
+}
+
+export interface StatistiquesSituation {
+  effectif: number;
+  factureTotale: number;
+  remisesTotales: number;
+  montantDuTotal: number;
+  encaisse: number;
+  reste: number;
+  tauxRecouvrement: number;
+  impayes: number;
+  partiels: number;
+  soldes: number;
+  tropPercus: number;
+}
+
+export interface SituationFinanciereResponse {
+  annee: { id: string; libelle: string } | null;
+  devise: string;
+  statistiques: StatistiquesSituation;
+  data: SituationFinanciereLigne[];
+  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+}
+
+export interface PaiementItem {
+  id: string;
+  eleveId: string;
+  montant: number;
+  type: TypePaiement;
+  datePaiement: string;
+  mode: ModePaiement;
+  reference: string | null;
+  recuNumero: string;
+  statut: 'valide' | 'annule';
+  annuleLe: string | null;
+  motifAnnulation: string | null;
+  createdAt: string;
+  caissier: { id: string; nom: string; prenom: string } | null;
+  echeance: { id: string; libelle: string } | null;
+  eleve: { id: string; nom: string; prenom: string; matricule: string };
+  classe: { id: string; nom: string } | null;
+}
+
+export interface PaiementsResponse {
+  annee: { id: string; libelle: string } | null;
+  devise: string;
+  data: PaiementItem[];
+  pagination: { page: number; pageSize: number; total: number; totalPages: number };
+  statistiques: { total: number; encaisse: number; nbEncaisse: number; nbAnnules: number };
+}
+
+export interface CreerPaiementPayload {
+  eleveId: string;
+  montant: number;
+  type: TypePaiement;
+  datePaiement: string;
+  mode: ModePaiement;
+  reference?: string | null;
+  echeanceId?: string | null;
+  cleIdempotence?: string;
+}
+
+export interface EcheanceFinanciere {
+  id: string;
+  libelle: string;
+  montant: number;
+  dateLimite: string;
+  ordre: number;
+  paye: number;
+  statut: StatutEcheance;
+}
+
+export interface RemiseDetail {
+  id: string;
+  type: 'montant' | 'pourcentage';
+  valeur: number;
+  motif: string;
+  actif: boolean;
+  createdAt: string;
+  autorisePar: { nom: string; prenom: string } | null;
+}
+
+export interface DossierFinancier {
+  annee: { id: string; libelle: string };
+  devise: string;
+  eleve: {
+    id: string;
+    matricule: string;
+    nom: string;
+    prenom: string;
+    sexe: string;
+    dateNaissance: string;
+    statutInscription: string;
+    classe: { id: string; nom: string };
+  };
+  frais: {
+    montantInscription: number;
+    montantScolarite: number;
+    facture: number;
+    remiseTotale: number;
+    montantDu: number;
+  };
+  remises: RemiseDetail[];
+  echeances: EcheanceFinanciere[];
+  paiements: PaiementItem[];
+  resume: {
+    facture: number;
+    remiseTotale: number;
+    montantDu: number;
+    paye: number;
+    solde: number;
+    statut: StatutSolde;
+  };
+}
+
+export interface RemiseItem {
+  id: string;
+  eleveId: string;
+  type: 'montant' | 'pourcentage';
+  valeur: number;
+  motif: string;
+  actif: boolean;
+  createdAt: string;
+  autorisePar: { nom: string; prenom: string } | null;
+  eleve: { id: string; nom: string; prenom: string; matricule: string };
+  classe: { id: string; nom: string } | null;
+}
+
+export interface RemisesResponse {
+  annee: { id: string; libelle: string } | null;
+  data: RemiseItem[];
+}
+
+export interface CreerRemisePayload {
+  eleveId: string;
+  type: 'montant' | 'pourcentage';
+  valeur: number;
+  motif: string;
+}
+
+export interface FraisClasseItem {
+  id: string;
+  nom: string;
+  niveau: { id: string; libelle: string };
+  serie: { code: string } | null;
+  effectif: number;
+  frais: { id: string; montantInscription: number; montantScolarite: number; facture: number } | null;
+  echeances: EcheanceFinanciere[];
+}
+
+export interface FraisClassesResponse {
+  annee: { id: string; libelle: string } | null;
+  devise: string;
+  classes: FraisClasseItem[];
+}
+
+export interface ModifierFraisPayload {
+  montantInscription: number;
+  montantScolarite: number;
+  echeances?: Array<{ libelle: string; montant: number; dateLimite: string }>;
+}
+
+export interface MesFinancesEleve {
+  eleveId: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  classe: { id: string; nom: string } | null;
+  statutInscription: string;
+  resume: {
+    facture: number;
+    remiseTotale: number;
+    montantDu: number;
+    paye: number;
+    solde: number;
+    statut: StatutSolde;
+  };
+  echeances: EcheanceFinanciere[];
+  derniersPaiements: Array<{
+    id: string;
+    montant: number;
+    type: TypePaiement;
+    datePaiement: string;
+    mode: ModePaiement;
+    recuNumero: string;
+    statut: 'valide' | 'annule';
+    echeance: { id: string; libelle: string } | null;
+  }>;
+}
+
+export interface MesFinancesResponse {
+  annee: { id: string; libelle: string } | null;
+  devise: string;
+  eleves: MesFinancesEleve[];
+}
+
 export type { Permission, Role, TypeNote };

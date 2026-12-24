@@ -95,3 +95,123 @@ export function formatRecu(annee: number, sequence: number): string {
   const anneeStr = String(Math.trunc(annee)).padStart(4, '0');
   return `REC-${anneeStr}-${String(Math.max(1, Math.trunc(sequence))).padStart(5, '0')}`;
 }
+
+// ─── Libellés et statuts d'encaissement ─────────────────────────────────────
+
+export const MODES_PAIEMENT = ['Wave', 'OrangeMoney', 'MTN', 'Especes', 'Cheque', 'Virement'] as const;
+export type ModePaiement = (typeof MODES_PAIEMENT)[number];
+
+export const LIBELLES_MODE_PAIEMENT: Record<ModePaiement, string> = {
+  Wave: 'Wave',
+  OrangeMoney: 'Orange Money',
+  MTN: 'MTN Mobile Money',
+  Especes: 'Espèces',
+  Cheque: 'Chèque',
+  Virement: 'Virement',
+};
+
+export const TYPES_PAIEMENT = ['inscription', 'scolarite', 'autre'] as const;
+export type TypePaiement = (typeof TYPES_PAIEMENT)[number];
+
+export const LIBELLES_TYPE_PAIEMENT: Record<TypePaiement, string> = {
+  inscription: 'Inscription',
+  scolarite: 'Scolarité',
+  autre: 'Autre',
+};
+
+export type StatutEcheance = 'payee' | 'partielle' | 'en_retard' | 'a_venir';
+
+export const LIBELLES_STATUT_ECHEANCE: Record<StatutEcheance, string> = {
+  payee: 'Payée',
+  partielle: 'Partielle',
+  en_retard: 'En retard',
+  a_venir: 'À venir',
+};
+
+/**
+ * Statut d'une échéance : payée quand le montant reçu couvre l'échéance,
+ * en retard quand la date limite est dépassée, partielle sinon si un
+ * paiement partiel est déjà enregistré.
+ */
+export function statutEcheance(
+  echeance: { montant: number; dateLimite: string },
+  paye: number,
+  aujourdHui: string,
+): StatutEcheance {
+  const montant = Math.max(0, echeance.montant);
+  if (montant === 0 || paye >= montant) return 'payee';
+  if (aujourdHui > echeance.dateLimite) return 'en_retard';
+  return paye > 0 ? 'partielle' : 'a_venir';
+}
+
+// ─── Montants en lettres (reçus) ────────────────────────────────────────────
+
+const UNITES_0_19 = [
+  'zéro', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf',
+  'dix', 'onze', 'douze', 'treize', 'quatorze', 'quinze', 'seize', 'dix-sept', 'dix-huit', 'dix-neuf',
+];
+const DIZAINES_MOTS = ['', '', 'vingt', 'trente', 'quarante', 'cinquante', 'soixante', 'soixante', 'quatre-vingt', 'quatre-vingt'];
+
+function deuxChiffresEnLettres(n: number, final = true): string {
+  if (n < 20) return UNITES_0_19[n] ?? '';
+  const dizaine = Math.floor(n / 10);
+  const unite = n % 10;
+  const base = DIZAINES_MOTS[dizaine] ?? '';
+  if (dizaine === 7 || dizaine === 9) {
+    const reste = 10 + unite;
+    if (reste === 11 && dizaine === 7) return 'soixante et onze';
+    return `${base}-${UNITES_0_19[reste]}`;
+  }
+  if (unite === 0) return dizaine === 8 ? (final ? 'quatre-vingts' : 'quatre-vingt') : base;
+  if (unite === 1 && dizaine !== 8) return `${base} et un`;
+  return `${base}-${UNITES_0_19[unite]}`;
+}
+
+/** 0..999 en lettres, sans « s » final à « cent » (géré par l'appelant). */
+function centainesEnLettres(n: number, final = true): string {
+  const centaines = Math.floor(n / 100);
+  const reste = n % 100;
+  if (centaines === 0) return deuxChiffresEnLettres(reste, final);
+  const tete = centaines === 1 ? 'cent' : `${UNITES_0_19[centaines]} cent`;
+  return reste === 0 ? tete : `${tete} ${deuxChiffresEnLettres(reste, final)}`;
+}
+
+/**
+ * 0..999 ; `plurielCents` autorise « deux cents » quand le groupe se termine,
+ * `final` autorise le « s » de « quatre-vingts » (jamais devant « mille »).
+ */
+function groupeEnLettres(n: number, plurielCents: boolean, final = true): string {
+  if (n >= 200 && n % 100 === 0) return `${centainesEnLettres(n, final)}${plurielCents ? 's' : ''}`;
+  return centainesEnLettres(n, final);
+}
+
+/** Écrit un entier positif en toutes lettres selon les règles françaises. */
+export function nombreEnLettres(valeur: number): string {
+  const n = Math.round(Math.abs(valeur));
+  if (n === 0) return 'zéro';
+  if (n > 999_999_999_999) return String(Math.round(valeur));
+  const echelles: Array<{ valeur: number; mot: string; plurielCents: boolean }> = [
+    { valeur: 1_000_000_000, mot: 'milliard', plurielCents: true },
+    { valeur: 1_000_000, mot: 'million', plurielCents: true },
+    { valeur: 1_000, mot: 'mille', plurielCents: false },
+  ];
+  const morceaux: string[] = [];
+  let reste = n;
+  for (const echelle of echelles) {
+    const compte = Math.floor(reste / echelle.valeur);
+    reste %= echelle.valeur;
+    if (compte === 0) continue;
+    if (echelle.mot === 'mille') {
+      morceaux.push(compte === 1 ? 'mille' : `${groupeEnLettres(compte, false, false)} mille`);
+    } else {
+      morceaux.push(`${groupeEnLettres(compte, echelle.plurielCents)} ${echelle.mot}${compte > 1 ? 's' : ''}`);
+    }
+  }
+  if (reste > 0) morceaux.push(groupeEnLettres(reste, true));
+  return morceaux.join(' ');
+}
+
+/** Montant en lettres pour un reçu : « deux cent cinquante mille francs CFA ». */
+export function montantEnLettres(montant: number, devise = 'francs CFA'): string {
+  return `${nombreEnLettres(montant)} ${devise}`;
+}

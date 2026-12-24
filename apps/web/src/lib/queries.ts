@@ -33,12 +33,23 @@ import type {
   ModifierElevePayload,
   ModifierPeriodePayload,
   ModifierUtilisateurPayload,
+  CreerPaiementPayload,
+  CreerRemisePayload,
+  DossierFinancier,
+  FraisClassesResponse,
+  MesFinancesResponse,
+  ModifierFraisPayload,
+  PaiementItem,
+  PaiementsResponse,
   PeriodeItem,
   PeriodesResponse,
   PresenceEleveDetail,
   RapportImportEleves,
   RapportImportNotes,
+  RemiseItem,
+  RemisesResponse,
   Referentiel,
+  SituationFinanciereResponse,
   SuiviPresences,
   TypeNote,
   UtilisateurCree,
@@ -763,5 +774,185 @@ export function useSupprimerCreneau() {
         queryClient.invalidateQueries({ queryKey: ['journal'] }),
       ]);
     },
+  });
+}
+
+// ─── Finance (P5) ────────────────────────────────────────────────────────────
+
+export interface ParametresSituation {
+  page?: number;
+  pageSize?: number;
+  classeId?: string;
+  statut?: string;
+  recherche?: string;
+}
+
+export function useSituationFinanciere(params: ParametresSituation) {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  const recherche = new URLSearchParams();
+  recherche.set('page', String(page));
+  recherche.set('pageSize', String(pageSize));
+  if (params.classeId) recherche.set('classeId', params.classeId);
+  if (params.statut) recherche.set('statut', params.statut);
+  if (params.recherche) recherche.set('recherche', params.recherche);
+  return useQuery({
+    queryKey: ['finance', 'situation', page, pageSize, params.classeId ?? '', params.statut ?? '', params.recherche ?? ''],
+    queryFn: () => apiFetch<SituationFinanciereResponse>(`/finance/situation?${recherche.toString()}`),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function useDossierFinancier(eleveId: string | null) {
+  return useQuery({
+    queryKey: ['finance', 'dossier', eleveId ?? ''],
+    queryFn: () => apiFetch<DossierFinancier>(`/finance/eleves/${encodeURIComponent(eleveId ?? '')}`),
+    enabled: eleveId !== null,
+    retry: false,
+  });
+}
+
+function invaliderFinance(queryClient: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['finance'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    queryClient.invalidateQueries({ queryKey: ['journal'] }),
+    queryClient.invalidateQueries({ queryKey: ['eleve'] }),
+  ]);
+}
+
+export function useEncaisserPaiement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreerPaiementPayload) =>
+      apiFetch<PaiementItem & { dejaEnregistre?: boolean }>('/finance/paiements', {
+        method: 'POST',
+        body: payload,
+      }),
+    onSuccess: async () => {
+      await invaliderFinance(queryClient);
+    },
+  });
+}
+
+export function useAnnulerPaiement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, motif }: { id: string; motif: string }) =>
+      apiFetch<PaiementItem>(`/finance/paiements/${encodeURIComponent(id)}/annuler`, {
+        method: 'POST',
+        body: { motif },
+      }),
+    onSuccess: async () => {
+      await invaliderFinance(queryClient);
+    },
+  });
+}
+
+export interface ParametresPaiements {
+  page?: number;
+  pageSize?: number;
+  classeId?: string;
+  mode?: string;
+  statut?: string;
+  dateDu?: string;
+  dateAu?: string;
+  recherche?: string;
+}
+
+export function usePaiements(params: ParametresPaiements) {
+  const page = params.page ?? 1;
+  const pageSize = params.pageSize ?? 20;
+  const recherche = new URLSearchParams();
+  recherche.set('page', String(page));
+  recherche.set('pageSize', String(pageSize));
+  if (params.classeId) recherche.set('classeId', params.classeId);
+  if (params.mode) recherche.set('mode', params.mode);
+  if (params.statut) recherche.set('statut', params.statut);
+  if (params.dateDu) recherche.set('dateDu', params.dateDu);
+  if (params.dateAu) recherche.set('dateAu', params.dateAu);
+  if (params.recherche) recherche.set('recherche', params.recherche);
+  return useQuery({
+    queryKey: [
+      'finance',
+      'paiements',
+      page,
+      pageSize,
+      params.classeId ?? '',
+      params.mode ?? '',
+      params.statut ?? '',
+      params.dateDu ?? '',
+      params.dateAu ?? '',
+      params.recherche ?? '',
+    ],
+    queryFn: () => apiFetch<PaiementsResponse>(`/finance/paiements?${recherche.toString()}`),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function useRemises(params: { classeId?: string; actif?: string } = {}) {
+  const recherche = new URLSearchParams();
+  if (params.classeId) recherche.set('classeId', params.classeId);
+  if (params.actif) recherche.set('actif', params.actif);
+  const suffixe = recherche.toString();
+  return useQuery({
+    queryKey: ['finance', 'remises', params.classeId ?? '', params.actif ?? ''],
+    queryFn: () => apiFetch<RemisesResponse>(`/finance/remises${suffixe ? `?${suffixe}` : ''}`),
+    retry: false,
+  });
+}
+
+export function useCreerRemise() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreerRemisePayload) =>
+      apiFetch<RemiseItem>('/finance/remises', { method: 'POST', body: payload }),
+    onSuccess: async () => {
+      await invaliderFinance(queryClient);
+    },
+  });
+}
+
+export function useModifierRemise() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: { id: string; actif?: boolean; valeur?: number; motif?: string }) =>
+      apiFetch<RemiseItem>(`/finance/remises/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+    onSuccess: async () => {
+      await invaliderFinance(queryClient);
+    },
+  });
+}
+
+export function useFraisClasses() {
+  return useQuery({
+    queryKey: ['finance', 'frais'],
+    queryFn: () => apiFetch<FraisClassesResponse>('/finance/frais'),
+    retry: false,
+  });
+}
+
+export function useModifierFrais() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ classeId, ...payload }: { classeId: string } & ModifierFraisPayload) =>
+      apiFetch<{
+        classeId: string;
+        frais: { montantInscription: number; montantScolarite: number; facture: number };
+        echeances: unknown[];
+      }>(`/finance/frais/${encodeURIComponent(classeId)}`, { method: 'PUT', body: payload }),
+    onSuccess: async () => {
+      await invaliderFinance(queryClient);
+    },
+  });
+}
+
+export function useMesFinances() {
+  return useQuery({
+    queryKey: ['finance', 'mes'],
+    queryFn: () => apiFetch<MesFinancesResponse>('/finance/mes'),
+    retry: false,
   });
 }

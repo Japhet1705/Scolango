@@ -77,7 +77,7 @@ export const NAVIGATION: GroupeNavigation[] = [
   },
   {
     titre: 'Finance',
-    items: [{ to: '/finance', label: 'Comptabilité', icon: Wallet, permission: 'finance.lire', phase: 'P5' }],
+    items: [{ to: '/finance', label: 'Comptabilité', icon: Wallet, permission: 'finance.lire' }],
   },
   {
     titre: 'Administration',
