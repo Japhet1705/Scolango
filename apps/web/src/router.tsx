@@ -36,6 +36,22 @@ const NouvelleClassePage = lazy(() =>
 const NouvelElevePage = lazy(() =>
   import('./pages/NouvelElevePage').then((m) => ({ default: m.NouvelElevePage })),
 );
+const ModifierClassePage = lazy(() =>
+  import('./pages/ModifierClassePage').then((m) => ({ default: m.ModifierClassePage })),
+);
+const ModifierElevePage = lazy(() =>
+  import('./pages/ModifierElevePage').then((m) => ({ default: m.ModifierElevePage })),
+);
+const MatieresPage = lazy(() =>
+  import('./pages/MatieresPage').then((m) => ({ default: m.MatieresPage })),
+);
+const ImporterElevesPage = lazy(() =>
+  import('./pages/ImporterElevesPage').then((m) => ({ default: m.ImporterElevesPage })),
+);
+const CarteScolairePage = lazy(() =>
+  import('./pages/CarteScolairePage').then((m) => ({ default: m.CarteScolairePage })),
+);
+const CartesPage = lazy(() => import('./pages/CartesPage').then((m) => ({ default: m.CartesPage })));
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
@@ -165,6 +181,42 @@ const nouvelEleveRoute = createRoute({
   ),
 });
 
+const elevesImportRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/eleves/import',
+  component: () => (
+    <Guard permission="eleves.ecrire">
+      <ImporterElevesPage />
+    </Guard>
+  ),
+});
+
+const eleveModifierRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/eleves/$eleveId/modifier',
+  component: function EleveModifierRoute() {
+    const { eleveId } = eleveModifierRoute.useParams();
+    return (
+      <Guard permission="eleves.ecrire">
+        <ModifierElevePage id={eleveId} />
+      </Guard>
+    );
+  },
+});
+
+const eleveCarteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/eleves/$eleveId/carte',
+  component: function EleveCarteRoute() {
+    const { eleveId } = eleveCarteRoute.useParams();
+    return (
+      <Guard permission="eleves.lire">
+        <CarteScolairePage id={eleveId} />
+      </Guard>
+    );
+  },
+});
+
 const classesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/classes',
@@ -181,6 +233,39 @@ const nouvelleClasseRoute = createRoute({
   component: () => (
     <Guard permission="classes.ecrire">
       <NouvelleClassePage />
+    </Guard>
+  ),
+});
+
+const modifierClasseRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/classes/$classeId/modifier',
+  component: function ModifierClasseRoute() {
+    const { classeId } = modifierClasseRoute.useParams();
+    return (
+      <Guard permission="classes.ecrire">
+        <ModifierClassePage id={classeId} />
+      </Guard>
+    );
+  },
+});
+
+const matieresRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/matieres',
+  component: () => (
+    <Guard permission="matieres.lire">
+      <MatieresPage />
+    </Guard>
+  ),
+});
+
+const cartesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/cartes',
+  component: () => (
+    <Guard permission="eleves.lire">
+      <CartesPage />
     </Guard>
   ),
 });
@@ -259,10 +344,16 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   elevesRoute,
+  elevesImportRoute,
   nouvelEleveRoute,
+  eleveModifierRoute,
+  eleveCarteRoute,
   eleveDetailRoute,
   classesRoute,
   nouvelleClasseRoute,
+  modifierClasseRoute,
+  matieresRoute,
+  cartesRoute,
   notesRoute,
   presencesRoute,
   emploiDuTempsRoute,

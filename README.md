@@ -4,10 +4,11 @@
 Élèves, classes, notes, présences, finance et pilotage — servis par une API unique, pensés pour
 plusieurs postes et pour l'impression.
 
-> **État : phase 1 (Socle) livrée.** Connexion, rôles et permissions, API, base PostgreSQL,
-> design system, seed réaliste, écrans Élèves / Classes / Établissement / Utilisateurs /
-> Journal d'audit. Les écrans Notes (P3), Présences et Emploi du temps (P4), Finance (P5)
-> sont annoncés dans le menu avec leur phase.
+> **État : phases 1 (Socle) et 2 (Référentiel & élèves) livrées.** Connexion, rôles et permissions,
+> API, base PostgreSQL, design system, seed réaliste, écrans Élèves / Classes / Matières /
+> Cartes scolaires / Établissement / Utilisateurs / Journal d'audit, création et modification de
+> classes, inscription et modification d'élèves, import CSV, gestion des comptes. Les écrans
+> Notes (P3), Présences et Emploi du temps (P4), Finance (P5) sont annoncés dans le menu avec leur phase.
 
 ---
 
@@ -17,10 +18,12 @@ plusieurs postes et pour l'impression.
 |---|---|---|
 | Socle | Connexion | E-mail + mot de passe (Argon2id), session par jeton court + cookie httpOnly renouvelé par rotation |
 | Pilotage | Tableau de bord | Élèves, classes, enseignants, taux de recouvrement, effectifs par classe, répartition par sexe, moyennes par période, dernières inscriptions et activités |
-| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtre par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline), **inscription d'un nouvel élève** (identité, tuteur, classe — matricule attribué automatiquement) |
-| Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances, **création d'une classe** (matières, coefficients, enseignants, frais, pré-remplissage depuis une classe existante) |
+| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtre par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline), **inscription** (identité, tuteur, classe — matricule automatique), **modification de la fiche et du tuteur**, **changement de statut d'inscription** (transféré, abandon, exclu, diplômé, réactivation), **import CSV** avec rapport d'erreurs ligne par ligne et détection des doublons |
+| Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances, **création** (pré-remplissage depuis une classe existante), **modification** (matières, coefficients, frais, capacité), **suppression** (refusée si la classe porte des inscriptions) |
+| Scolarité | Matières | Référentiel des matières (code, nom, groupe), nombre de classes utilisatrices, **création, modification, suppression protégée** (refusée si utilisée par une classe ou un créneau) |
+| Scolarité | Cartes scolaires | Carte imprimable par élève (340 × 214 px, palette conservée à l'impression) et planche de toute une classe (2 cartes par ligne A4) |
 | Administration | Établissement | Identité de l'école, années scolaires |
-| Administration | Utilisateurs | Comptes, rôles, spécialités, dernier accès |
+| Administration | Utilisateurs | Comptes, rôles, spécialités, dernier accès, **création de compte** (mot de passe temporaire généré et affiché une seule fois), **modification** (rôle, spécialité, activation/désactivation), **réinitialisation de mot de passe** (sessions révoquées) |
 | Administration | Journal d'audit | Connexions, échecs de connexion, actions sensibles (paginé) |
 
 Les rôles `parent` et `eleve` accèdent à « Mon espace » (les notes, absences et la situation
@@ -95,14 +98,17 @@ L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo
 
 ## Tests
 
-- **Domaine** (`packages/domain`) : 76 tests, 100 % des lignes, 96,5 % des branches —
+- **Domaine** (`packages/domain`) : 86 tests, 98,2 % des lignes, 91,5 % des branches —
   moyennes pondérées, rangs avec ex-aequo, mentions, décisions de fin d'année, remises,
-  soldes, numérotation, matrice de permissions.
-- **API** (`apps/api`) : 31 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
+  soldes, numérotation, matrice de permissions, analyse d'un fichier CSV d'import
+  (séparateurs, guillemets, dates françaises, erreurs par ligne, doublons).
+- **API** (`apps/api`) : 36 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
   connexion, verrouillage après 5 échecs, rotation et révocation des sessions, RBAC par rôle,
   pagination et filtres des élèves, dossier élève et situation financière, référentiel,
-  création de classe (matières, frais, doublons, séries incohérentes), inscription d'un élève
-  avec matricule séquentiel, tableau de bord.
+  création/modification/suppression de classe (matières, frais, doublons, séries incohérentes,
+  matière déjà notée), inscription puis modification d'élève et changement de statut,
+  import CSV (analyse à blanc, import, doublons), CRUD des matières, gestion des comptes
+  (mot de passe généré, désactivation, réinitialisation, garde-fous), tableau de bord.
 
 Les tests d'intégration ont besoin d'une base dédiée (migrations + seed appliqués) :
 
@@ -125,12 +131,12 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 │   │   └── src/
 │   │       ├── lib/          # crypto (Argon2id), jwt, erreurs, validation, audit
 │   │       ├── plugins/      # authenticate + requirePermission
-│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, eleves, dashboard, journal, utilisateurs
+│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, matieres, eleves, dashboard, journal, utilisateurs
 │   └── web/                  # React 19 + Vite + Tailwind 4 + TanStack
 │       └── src/
-│           ├── components/   # design system (ui.tsx), AppShell, Guard
+│           ├── components/   # design system (ui.tsx), AppShell, Guard, FormulaireClasse, CarteEleve
 │           ├── lib/          # client API, auth, requêtes, formats, navigation
-│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève), Fiche élève, Classes (+ Nouvelle classe), Utilisateurs, Journal, Établissement, placeholders
+│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève, Modifier, Import), Fiche élève (+ Carte), Classes (+ Nouvelle, Modifier), Matières, Cartes scolaires, Utilisateurs, Journal, Établissement, placeholders
 ├── packages/
 │   ├── domain/               # règles métier pures + schémas Zod + permissions (partagé API/front)
 │   └── db/                   # schéma Prisma, migrations, seed
@@ -161,7 +167,7 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 | Phase | Contenu | État |
 |---|---|---|
 | P1 — Socle | monorepo, CI, schéma + migration, auth/RBAC, design system, seed, écrans de lecture | **livrée** |
-| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **en cours** — création de classes et inscription d'élèves livrées ; reste modification/suppression, matières du référentiel, import Excel, cartes |
+| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **livrée** — import CSV compatible Excel/LibreOffice, cartes scolaires imprimables ; restent la réinscription / le changement de classe (avec P6) et la photo élève |
 | P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | à venir |
 | P4 — Vie scolaire | présences, discipline, emploi du temps | à venir |
 | P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | à venir |

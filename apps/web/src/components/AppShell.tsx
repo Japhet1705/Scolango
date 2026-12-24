@@ -178,7 +178,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       ) : null}
 
-      <div className="flex min-h-screen flex-col lg:pl-[248px]">
+      <div className="app-main flex min-h-screen flex-col lg:pl-[248px]">
         <header className="no-print sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-line bg-paper/95 px-4 sm:px-6 lg:px-8">
           <button
             type="button"

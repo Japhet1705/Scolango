@@ -40,6 +40,15 @@ function auth(token: string) {
   return { authorization: `Bearer ${token}` };
 }
 
+/** Supprime un élève créé par un test et ses dépendances (pas de suppression dure côté API). */
+async function supprimerEleveTest(eleveId: string): Promise<void> {
+  await prisma.inscription.deleteMany({ where: { eleveId } });
+  const liens = await prisma.eleveTuteur.findMany({ where: { eleveId }, select: { tuteurId: true } });
+  await prisma.eleveTuteur.deleteMany({ where: { eleveId } });
+  await prisma.tuteur.deleteMany({ where: { id: { in: liens.map((l) => l.tuteurId) } } });
+  await prisma.eleve.deleteMany({ where: { id: eleveId } });
+}
+
 beforeAll(async () => {
   prisma = createPrismaClient(process.env.DATABASE_URL ?? env.DATABASE_URL);
   app = await buildApp({ env, prisma, logger: false });
@@ -504,6 +513,23 @@ interface ClasseListe {
   matieres: Array<{ coefficient: number; matiere: { code: string } }>;
   frais: { montantInscription: number; montantScolarite: number } | null;
 }
+interface ClasseDetail {
+  id: string;
+  nom: string;
+  capacite: number | null;
+  niveau: { id: string };
+  profPrincipal: { id: string } | null;
+  matieres: Array<{
+    coefficient: number;
+    matiere: { id: string; code: string };
+    enseignant: { id: string } | null;
+  }>;
+  frais: {
+    montantInscription: number;
+    montantScolarite: number;
+    echeances: Array<{ id: string; libelle: string; montant: number; ordre: number }>;
+  } | null;
+}
 
 async function chargerReferentiel(token: string): Promise<Referentiel> {
   const res = await app.inject({ method: 'GET', url: '/api/referentiel', headers: auth(token) });
@@ -712,5 +738,606 @@ describe('Référentiel, création de classe et inscription d’élève', () => 
     });
     expect(futur.statusCode).toBe(400);
     expect(futur.json()).toMatchObject({ error: { code: 'DATE_INVALIDE' } });
+  });
+});
+
+describe('Phase 2 : matières, modification, statut, import CSV et comptes', () => {
+  it('gère les matières : création, modification, doublon, suppression protégée', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const code = `TST${Date.now() % 1000}`;
+    let matiereId: string | null = null;
+    try {
+      const refus = await app.inject({
+        method: 'POST',
+        url: '/api/matieres',
+        headers: auth(prof),
+        payload: { code, nom: 'Interdite' },
+      });
+      expect(refus.statusCode).toBe(403);
+
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/matieres',
+        headers: auth(admin),
+        payload: { code: code.toLowerCase(), nom: 'Matière test', groupe: 'Tester' },
+      });
+      expect(creation.statusCode).toBe(201);
+      const creee = creation.json() as { id: string; code: string; nom: string; utilisations: number };
+      matiereId = creee.id;
+      expect(creee.code).toBe(code);
+      expect(creee.utilisations).toBe(0);
+
+      const doublon = await app.inject({
+        method: 'POST',
+        url: '/api/matieres',
+        headers: auth(admin),
+        payload: { code, nom: 'Doublon' },
+      });
+      expect(doublon.statusCode).toBe(409);
+      expect(doublon.json()).toMatchObject({ error: { code: 'MATIERE_EXISTANTE' } });
+
+      const maj = await app.inject({
+        method: 'PATCH',
+        url: `/api/matieres/${matiereId}`,
+        headers: auth(admin),
+        payload: { nom: 'Matière test modifiée', groupe: null },
+      });
+      expect(maj.statusCode).toBe(200);
+      expect(maj.json()).toMatchObject({ nom: 'Matière test modifiée', groupe: null });
+
+      const liste = await app.inject({ method: 'GET', url: '/api/matieres', headers: auth(admin) });
+      expect((liste.json() as { data: Array<{ code: string }> }).data.some((m) => m.code === code)).toBe(true);
+
+      const suppression = await app.inject({
+        method: 'DELETE',
+        url: `/api/matieres/${matiereId}`,
+        headers: auth(admin),
+      });
+      expect(suppression.statusCode).toBe(200);
+      matiereId = null;
+
+      const ref = await chargerReferentiel(admin);
+      const utilisee = ref.matieres.find((m) => m.code === 'MAT')!;
+      const protegee = await app.inject({
+        method: 'DELETE',
+        url: `/api/matieres/${utilisee.id}`,
+        headers: auth(admin),
+      });
+      expect(protegee.statusCode).toBe(409);
+      expect(protegee.json()).toMatchObject({ error: { code: 'MATIERE_UTILISEE' } });
+    } finally {
+      if (matiereId) await prisma.matiere.deleteMany({ where: { id: matiereId } });
+    }
+  });
+
+  it('modifie une classe (nom, matières, frais) et protège sa suppression', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const ref = await chargerReferentiel(admin);
+    const annee = ref.annees.find((a) => a.active)!;
+    const niveau = ref.niveaux.find((n) => n.libelle === '6e')!;
+    const maths = ref.matieres.find((m) => m.code === 'MAT')!;
+    const francais = ref.matieres.find((m) => m.code === 'FRA')!;
+    const anglais = ref.matieres.find((m) => m.code === 'ANG')!;
+    const prof = ref.enseignants[0]!;
+
+    let classeId: string | null = null;
+    let eleveId: string | null = null;
+    const nom = `5e Test ${Date.now() % 100_000}`;
+    try {
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/classes',
+        headers: auth(admin),
+        payload: {
+          nom,
+          anneeScolaireId: annee.id,
+          niveauId: niveau.id,
+          capacite: 25,
+          matieres: [
+            { matiereId: maths.id, coefficient: 4 },
+            { matiereId: francais.id, coefficient: 5 },
+          ],
+          frais: { montantInscription: 10_000, montantScolarite: 100_000 },
+        },
+      });
+      expect(creation.statusCode).toBe(201);
+      classeId = (creation.json() as { id: string }).id;
+
+      const detail = await app.inject({ method: 'GET', url: `/api/classes/${classeId}`, headers: auth(admin) });
+      expect(detail.statusCode).toBe(200);
+      expect((detail.json() as ClasseDetail).matieres).toHaveLength(2);
+
+      const maj = await app.inject({
+        method: 'PATCH',
+        url: `/api/classes/${classeId}`,
+        headers: auth(admin),
+        payload: {
+          nom: `${nom} bis`,
+          niveauId: niveau.id,
+          capacite: 30,
+          profPrincipalId: prof.id,
+          matieres: [
+            { matiereId: maths.id, coefficient: 6, enseignantId: prof.id },
+            { matiereId: anglais.id, coefficient: 2 },
+          ],
+          frais: { montantInscription: 15_000, montantScolarite: 120_000 },
+        },
+      });
+      expect(maj.statusCode).toBe(200);
+      const corps = maj.json() as ClasseDetail;
+      expect(corps.nom).toBe(`${nom} bis`);
+      expect(corps.capacite).toBe(30);
+      expect(corps.profPrincipal?.id).toBe(prof.id);
+      expect(corps.matieres.map((m) => m.matiere.code).sort()).toEqual(['ANG', 'MAT']);
+      expect(corps.matieres.find((m) => m.matiere.code === 'MAT')?.coefficient).toBe(6);
+      expect(corps.frais?.montantScolarite).toBe(120_000);
+
+      const inscription = await app.inject({
+        method: 'POST',
+        url: '/api/eleves',
+        headers: auth(admin),
+        payload: {
+          nom: 'Essai',
+          prenom: 'Classe',
+          sexe: 'M',
+          dateNaissance: '2012-04-04',
+          inscription: { classeId, anneeScolaireId: annee.id },
+        },
+      });
+      expect(inscription.statusCode).toBe(201);
+      eleveId = (inscription.json() as { id: string }).id;
+
+      const refus = await app.inject({ method: 'DELETE', url: `/api/classes/${classeId}`, headers: auth(admin) });
+      expect(refus.statusCode).toBe(409);
+      expect(refus.json()).toMatchObject({ error: { code: 'CLASSE_UTILISEE' } });
+
+      const maj2 = await app.inject({
+        method: 'PATCH',
+        url: `/api/classes/${classeId}`,
+        headers: auth(admin),
+        payload: {
+          nom: `${nom} bis`,
+          niveauId: niveau.id,
+          matieres: [{ matiereId: maths.id, coefficient: 6 }],
+          frais: null,
+        },
+      });
+      expect(maj2.statusCode).toBe(200);
+      const corps2 = maj2.json() as ClasseDetail;
+      expect(corps2.matieres).toHaveLength(1);
+      expect(corps2.frais).toBeNull();
+      expect(corps2.profPrincipal).toBeNull();
+
+      // Une matière qui porte déjà des notes ne peut pas être retirée (classe du seed).
+      const liste = await app.inject({ method: 'GET', url: '/api/classes', headers: auth(admin) });
+      const classeSeed = (liste.json() as { data: ClasseListe[] }).data.find((c) => c.nom === '6e A')!;
+      const detailSeed = await app.inject({
+        method: 'GET',
+        url: `/api/classes/${classeSeed.id}`,
+        headers: auth(admin),
+      });
+      const ds = detailSeed.json() as ClasseDetail;
+      const retrait = await app.inject({
+        method: 'PATCH',
+        url: `/api/classes/${classeSeed.id}`,
+        headers: auth(admin),
+        payload: {
+          nom: ds.nom,
+          niveauId: ds.niveau.id,
+          capacite: ds.capacite,
+          profPrincipalId: ds.profPrincipal?.id ?? null,
+          matieres: ds.matieres.slice(1).map((m) => ({
+            matiereId: m.matiere.id,
+            coefficient: m.coefficient,
+            ...(m.enseignant ? { enseignantId: m.enseignant.id } : {}),
+          })),
+        },
+      });
+      expect(retrait.statusCode).toBe(409);
+      expect(retrait.json()).toMatchObject({ error: { code: 'MATIERE_AVEC_NOTES' } });
+
+      // Sans inscription, la suppression aboutit.
+      await supprimerEleveTest(eleveId);
+      eleveId = null;
+      const suppression = await app.inject({ method: 'DELETE', url: `/api/classes/${classeId}`, headers: auth(admin) });
+      expect(suppression.statusCode).toBe(200);
+      classeId = null;
+    } finally {
+      if (eleveId) await supprimerEleveTest(eleveId);
+      if (classeId) {
+        await prisma.inscription.deleteMany({ where: { classeId } });
+        await prisma.classeMatiere.deleteMany({ where: { classeId } });
+        await prisma.fraisScolaire.deleteMany({ where: { classeId } });
+        await prisma.classe.deleteMany({ where: { id: classeId } });
+      }
+    }
+  });
+
+  it('modifie la fiche élève, son tuteur et change le statut d’inscription', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const ref = await chargerReferentiel(admin);
+    const annee = ref.annees.find((a) => a.active)!;
+    const liste = await app.inject({ method: 'GET', url: '/api/classes', headers: auth(admin) });
+    const classe = (liste.json() as { data: ClasseListe[] }).data.find((c) => c.nom === '6e A')!;
+
+    let eleveId: string | null = null;
+    try {
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/eleves',
+        headers: auth(admin),
+        payload: {
+          nom: 'Avant',
+          prenom: 'Modif',
+          sexe: 'M',
+          dateNaissance: '2012-02-02',
+          tuteur: { nom: 'Avant', prenom: 'Tuteur', lien: 'Père' },
+          inscription: { classeId: classe.id, anneeScolaireId: annee.id },
+        },
+      });
+      expect(creation.statusCode).toBe(201);
+      eleveId = (creation.json() as { id: string }).id;
+
+      const refus = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleveId}`,
+        headers: auth(prof),
+        payload: { nom: 'Interdit', prenom: 'Aussi', sexe: 'M', dateNaissance: '2012-02-02' },
+      });
+      expect(refus.statusCode).toBe(403);
+
+      const maj = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleveId}`,
+        headers: auth(admin),
+        payload: {
+          nom: 'Après',
+          prenom: 'Modifié',
+          sexe: 'M',
+          dateNaissance: '2012-03-03',
+          lieuNaissance: 'Bouaké',
+          telephone: '0700000000',
+          adresse: null,
+          tuteur: {
+            nom: 'Après',
+            prenom: 'Tuteur',
+            lien: 'Oncle',
+            telephone: '0500000000',
+            email: 'oncle@exemple.ci',
+          },
+        },
+      });
+      expect(maj.statusCode).toBe(200);
+
+      const detail = await app.inject({ method: 'GET', url: `/api/eleves/${eleveId}`, headers: auth(admin) });
+      const d = detail.json() as {
+        eleve: {
+          nom: string;
+          prenom: string;
+          telephone: string | null;
+          lieuNaissance: string | null;
+          dateNaissance: string;
+        };
+        tuteurs: Array<{ tuteur: { nom: string; lien: string; email: string | null } }>;
+      };
+      expect(d.eleve.nom).toBe('Après');
+      expect(d.eleve.telephone).toBe('0700000000');
+      expect(d.eleve.lieuNaissance).toBe('Bouaké');
+      expect(d.eleve.dateNaissance.slice(0, 10)).toBe('2012-03-03');
+      expect(d.tuteurs).toHaveLength(1);
+      expect(d.tuteurs[0]?.tuteur.lien).toBe('Oncle');
+      expect(d.tuteurs[0]?.tuteur.email).toBe('oncle@exemple.ci');
+
+      const futur = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleveId}`,
+        headers: auth(admin),
+        payload: { nom: 'Après', prenom: 'Modifié', sexe: 'M', dateNaissance: '2999-01-01' },
+      });
+      expect(futur.statusCode).toBe(400);
+      expect(futur.json()).toMatchObject({ error: { code: 'DATE_INVALIDE' } });
+
+      const statut = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleveId}/statut`,
+        headers: auth(admin),
+        payload: { statut: 'transfere', motif: 'Déménagement', dateSortie: '2026-01-15' },
+      });
+      expect(statut.statusCode).toBe(200);
+
+      const detail2 = await app.inject({ method: 'GET', url: `/api/eleves/${eleveId}`, headers: auth(admin) });
+      const d2 = detail2.json() as {
+        inscriptions: Array<{ statut: string; dateSortie: string | null; motif: string | null }>;
+      };
+      expect(d2.inscriptions[0]?.statut).toBe('transfere');
+      expect(d2.inscriptions[0]?.motif).toBe('Déménagement');
+      expect(d2.inscriptions[0]?.dateSortie?.slice(0, 10)).toBe('2026-01-15');
+
+      const reactivation = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleveId}/statut`,
+        headers: auth(admin),
+        payload: { statut: 'actif' },
+      });
+      expect(reactivation.statusCode).toBe(200);
+      const detail3 = await app.inject({ method: 'GET', url: `/api/eleves/${eleveId}`, headers: auth(admin) });
+      const d3 = detail3.json() as {
+        inscriptions: Array<{ statut: string; dateSortie: string | null; motif: string | null }>;
+      };
+      expect(d3.inscriptions[0]?.statut).toBe('actif');
+      expect(d3.inscriptions[0]?.dateSortie).toBeNull();
+      expect(d3.inscriptions[0]?.motif).toBeNull();
+
+      const invalide = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleveId}/statut`,
+        headers: auth(admin),
+        payload: { statut: 'inconnu' },
+      });
+      expect(invalide.statusCode).toBe(400);
+      const inconnu = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/eleve-inconnu/statut',
+        headers: auth(admin),
+        payload: { statut: 'abandon' },
+      });
+      expect(inconnu.statusCode).toBe(404);
+    } finally {
+      if (eleveId) await supprimerEleveTest(eleveId);
+    }
+  });
+
+  it('importe des élèves depuis un CSV : analyse, erreurs ligne par ligne, import et doublons', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const ref = await chargerReferentiel(admin);
+    const annee = ref.annees.find((a) => a.active)!;
+
+    const existants = await app.inject({ method: 'GET', url: '/api/eleves?pageSize=1', headers: auth(admin) });
+    const existant = (existants.json() as {
+      data: Array<{ nom: string; prenom: string; dateNaissance: string }>;
+    }).data[0]!;
+
+    const suffixe = Date.now() % 100_000;
+    const nomNouveau = `Import${suffixe}`;
+    const csv = [
+      'nom;prenom;sexe;dateNaissance;lieuNaissance;tuteurNom;tuteurPrenom;tuteurLien;tuteurTelephone;classe',
+      `${nomNouveau};Alpha;F;12/05/2012;Abidjan;Import;Mariette;Mère;0500000001;6e A`,
+      `Erreur${suffixe};Beta;X;12/05/2012;;;;;;6e A`,
+      `${existant.nom};${existant.prenom};M;${existant.dateNaissance.slice(0, 10)};;;;;;6e A`,
+      `SansClasse${suffixe};Gamma;M;2011-01-01;;;;;;Classe inexistante`,
+    ].join('\n');
+
+    let eleveId: string | null = null;
+    try {
+      const analyse = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/import',
+        headers: auth(admin),
+        payload: { csv, anneeScolaireId: annee.id, dryRun: true },
+      });
+      expect(analyse.statusCode).toBe(200);
+      const a = analyse.json() as {
+        total: number;
+        valides: number;
+        invalides: number;
+        importes: number;
+        lignes: Array<{ numero: number; valide: boolean; erreurs: string[]; classe: string }>;
+      };
+      expect(a.total).toBe(4);
+      expect(a.valides).toBe(1);
+      expect(a.invalides).toBe(3);
+      expect(a.importes).toBe(0);
+      expect(a.lignes[0]?.valide).toBe(true);
+      expect(a.lignes[1]?.erreurs.join(' ')).toContain('Sexe invalide');
+      expect(a.lignes[2]?.erreurs.join(' ')).toContain('Doublon probable');
+      expect(a.lignes[3]?.erreurs.join(' ')).toContain('Classe « Classe inexistante »');
+
+      const envoi = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/import',
+        headers: auth(admin),
+        payload: { csv, anneeScolaireId: annee.id },
+      });
+      expect(envoi.statusCode).toBe(201);
+      const e = envoi.json() as {
+        importes: number;
+        valides: number;
+        crees: Array<{ id: string; matricule: string; nom: string; prenom: string; classe: string }>;
+      };
+      expect(e.importes).toBe(1);
+      expect(e.crees[0]?.nom).toBe(nomNouveau);
+      expect(e.crees[0]?.matricule).toMatch(/^MAT-25-\d{4}$/);
+      eleveId = e.crees[0]!.id;
+
+      const trouve = await app.inject({
+        method: 'GET',
+        url: `/api/eleves?search=${encodeURIComponent(nomNouveau)}`,
+        headers: auth(admin),
+      });
+      const trouves = trouve.json() as {
+        data: Array<{
+          id: string;
+          classe: { nom: string } | null;
+          tuteur: { nom: string; lien: string } | null;
+        }>;
+      };
+      expect(trouves.data).toHaveLength(1);
+      expect(trouves.data[0]?.classe?.nom).toBe('6e A');
+      expect(trouves.data[0]?.tuteur?.lien).toBe('Mère');
+
+      const reimport = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/import',
+        headers: auth(admin),
+        payload: { csv, anneeScolaireId: annee.id, dryRun: true },
+      });
+      const r = reimport.json() as { valides: number; lignes: Array<{ erreurs: string[] }> };
+      expect(r.valides).toBe(0);
+      expect(r.lignes[0]?.erreurs.join(' ')).toContain('Doublon probable');
+
+      const csvSansClasse = `nom;prenom;sexe;dateNaissance\nSansDefaut${suffixe};Delta;F;2012-01-01`;
+      const sansDefaut = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/import',
+        headers: auth(admin),
+        payload: { csv: csvSansClasse, anneeScolaireId: annee.id, dryRun: true },
+      });
+      expect(
+        (sansDefaut.json() as { lignes: Array<{ erreurs: string[] }> }).lignes[0]?.erreurs.join(' '),
+      ).toContain('Aucune classe');
+
+      const listeClasses = await app.inject({ method: 'GET', url: '/api/classes', headers: auth(admin) });
+      const classe6eA = (listeClasses.json() as { data: ClasseListe[] }).data.find((c) => c.nom === '6e A')!;
+      const avecDefaut = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/import',
+        headers: auth(admin),
+        payload: {
+          csv: csvSansClasse,
+          anneeScolaireId: annee.id,
+          classeId: classe6eA.id,
+          dryRun: true,
+        },
+      });
+      expect((avecDefaut.json() as { valides: number }).valides).toBe(1);
+
+      const prof = await jeton('prof.maths@le-phare.ci');
+      const refus = await app.inject({
+        method: 'POST',
+        url: '/api/eleves/import',
+        headers: auth(prof),
+        payload: { csv, anneeScolaireId: annee.id, dryRun: true },
+      });
+      expect(refus.statusCode).toBe(403);
+    } finally {
+      if (eleveId) await supprimerEleveTest(eleveId);
+    }
+  });
+
+  it('gère les comptes : création avec mot de passe généré, modification, réinitialisation, garde-fous', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const email = `test.${Date.now()}@le-phare.ci`;
+    let utilisateurId: string | null = null;
+    try {
+      const refus = await app.inject({
+        method: 'POST',
+        url: '/api/utilisateurs',
+        headers: auth(secretaire),
+        payload: { email, nom: 'Test', prenom: 'Compte', role: 'enseignant' },
+      });
+      expect(refus.statusCode).toBe(403);
+
+      const superadmin = await app.inject({
+        method: 'POST',
+        url: '/api/utilisateurs',
+        headers: auth(admin),
+        payload: { email, nom: 'Test', prenom: 'Compte', role: 'superadmin' },
+      });
+      expect(superadmin.statusCode).toBe(400);
+
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/utilisateurs',
+        headers: auth(admin),
+        payload: { email, nom: 'Test', prenom: 'Compte', role: 'enseignant', specialite: 'Informatique' },
+      });
+      expect(creation.statusCode).toBe(201);
+      const cree = creation.json() as {
+        id: string;
+        role: string;
+        motDePasseGenere: string | null;
+        actif: boolean;
+      };
+      utilisateurId = cree.id;
+      expect(cree.motDePasseGenere).toHaveLength(12);
+
+      const doublon = await app.inject({
+        method: 'POST',
+        url: '/api/utilisateurs',
+        headers: auth(admin),
+        payload: { email, nom: 'Test', prenom: 'Compte', role: 'enseignant' },
+      });
+      expect(doublon.statusCode).toBe(409);
+      expect(doublon.json()).toMatchObject({ error: { code: 'EMAIL_EXISTANT' } });
+
+      const connexion = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email, password: cree.motDePasseGenere! },
+      });
+      expect(connexion.statusCode).toBe(200);
+
+      const desactivation = await app.inject({
+        method: 'PATCH',
+        url: `/api/utilisateurs/${utilisateurId}`,
+        headers: auth(admin),
+        payload: { actif: false },
+      });
+      expect(desactivation.statusCode).toBe(200);
+      const connexion2 = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email, password: cree.motDePasseGenere! },
+      });
+      expect(connexion2.statusCode).toBe(401);
+      expect(connexion2.json()).toMatchObject({ error: { code: 'COMPTE_DESACTIVE' } });
+
+      const reactivation = await app.inject({
+        method: 'PATCH',
+        url: `/api/utilisateurs/${utilisateurId}`,
+        headers: auth(admin),
+        payload: { actif: true, role: 'censeur', telephone: '0700000000' },
+      });
+      expect(reactivation.statusCode).toBe(200);
+      expect(reactivation.json()).toMatchObject({ role: 'censeur', actif: true, telephone: '0700000000' });
+
+      const reinit = await app.inject({
+        method: 'POST',
+        url: `/api/utilisateurs/${utilisateurId}/reinitialiser-mot-de-passe`,
+        headers: auth(admin),
+        payload: {},
+      });
+      expect(reinit.statusCode).toBe(200);
+      const nouveau = (reinit.json() as { motDePasse: string }).motDePasse;
+      expect(nouveau).toHaveLength(12);
+      const connexion3 = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email, password: nouveau },
+      });
+      expect(connexion3.statusCode).toBe(200);
+      const connexion4 = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email, password: cree.motDePasseGenere! },
+      });
+      expect(connexion4.statusCode).toBe(401);
+
+      const moi = await app.inject({ method: 'GET', url: '/api/auth/me', headers: auth(admin) });
+      const adminId = (moi.json() as { user: { id: string } }).user.id;
+      const autoDesactivation = await app.inject({
+        method: 'PATCH',
+        url: `/api/utilisateurs/${adminId}`,
+        headers: auth(admin),
+        payload: { actif: false },
+      });
+      expect(autoDesactivation.statusCode).toBe(400);
+      expect(autoDesactivation.json()).toMatchObject({ error: { code: 'IMPOSSIBLE_SOI_MEME' } });
+      const autoRole = await app.inject({
+        method: 'PATCH',
+        url: `/api/utilisateurs/${adminId}`,
+        headers: auth(admin),
+        payload: { role: 'enseignant' },
+      });
+      expect(autoRole.statusCode).toBe(400);
+    } finally {
+      if (utilisateurId) {
+        await prisma.refreshToken.deleteMany({ where: { utilisateurId } });
+        await prisma.utilisateur.deleteMany({ where: { id: utilisateurId } });
+      }
+    }
   });
 });

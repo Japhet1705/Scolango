@@ -102,6 +102,7 @@ export interface ClasseItem {
   nom: string;
   capacite: number | null;
   effectif: number;
+  anneeScolaire?: { id: string; libelle: string };
   niveau: { id: string; libelle: string; ordre: number; cycle: { code: string; libelle: string } };
   serie: { id: string; code: string; libelle: string | null } | null;
   profPrincipal: { id: string; nom: string; prenom: string; specialite: string | null } | null;
@@ -274,6 +275,94 @@ export interface CreerElevePayload {
     email?: string;
   };
   inscription: { classeId: string; anneeScolaireId: string };
+}
+
+export interface MatiereItem {
+  id: string;
+  code: string;
+  nom: string;
+  groupe: string | null;
+  utilisations: number;
+  classes: number;
+}
+
+export interface ModifierClassePayload {
+  nom: string;
+  niveauId: string;
+  serieId: string | null;
+  capacite: number | null;
+  profPrincipalId: string | null;
+  matieres: Array<{ matiereId: string; coefficient: number; enseignantId?: string }>;
+  frais: { montantInscription: number; montantScolarite: number } | null;
+}
+
+export interface ModifierElevePayload {
+  nom: string;
+  prenom: string;
+  sexe: 'M' | 'F';
+  dateNaissance: string;
+  lieuNaissance: string | null;
+  telephone: string | null;
+  adresse: string | null;
+  tuteur?: {
+    id?: string;
+    nom: string;
+    prenom: string;
+    lien: string;
+    telephone: string | null;
+    email: string | null;
+  };
+}
+
+export interface ChangerStatutPayload {
+  statut: StatutInscription;
+  motif?: string;
+  dateSortie?: string;
+}
+
+export interface LigneImportEleve {
+  numero: number;
+  valide: boolean;
+  erreurs: string[];
+  eleve: { nom: string; prenom: string; sexe: string; dateNaissance: string };
+  classe: string;
+  classeId: string | null;
+}
+
+export interface RapportImportEleves {
+  dryRun: boolean;
+  colonnesManquantes: string[];
+  colonnesIgnorees: string[];
+  total: number;
+  valides: number;
+  invalides: number;
+  importes: number;
+  lignes: LigneImportEleve[];
+  crees?: Array<{ id: string; matricule: string; nom: string; prenom: string; classe: string }>;
+}
+
+export interface CreerUtilisateurPayload {
+  email: string;
+  nom: string;
+  prenom: string;
+  role: Role;
+  telephone: string | null;
+  specialite: string | null;
+  motDePasse?: string;
+}
+
+export type ModifierUtilisateurPayload = Partial<{
+  email: string;
+  nom: string;
+  prenom: string;
+  role: Role;
+  telephone: string | null;
+  specialite: string | null;
+  actif: boolean;
+}>;
+
+export interface UtilisateurCree extends UtilisateurItem {
+  motDePasseGenere: string | null;
 }
 
 export type { Permission, Role };

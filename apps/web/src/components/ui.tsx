@@ -1,4 +1,11 @@
-import { useId, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import {
+  useEffect,
+  useId,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react';
 import { Link } from '@tanstack/react-router';
 import {
   AlertCircle,
@@ -6,6 +13,7 @@ import {
   Inbox,
   Loader2,
   RefreshCw,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { formatNombre } from '@/lib/format';
@@ -15,11 +23,33 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ');
 }
 
+export type VarianteBouton = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type TailleBouton = 'sm' | 'md';
+
+/** Classes d'un bouton (ou d'un lien stylé en bouton) — partagé avec les liens à paramètres. */
+export function classesBouton(variant: VarianteBouton = 'primary', size: TailleBouton = 'md'): string {
+  const tailles = {
+    sm: 'h-8 px-2.5 text-[12.5px] gap-1.5',
+    md: 'h-9 px-3.5 text-[13.5px] gap-2',
+  };
+  const variantes = {
+    primary: 'bg-accent text-accent-fg border border-transparent hover:bg-accent-2',
+    secondary: 'bg-surface text-ink border border-line-strong hover:border-ink-2 hover:bg-paper',
+    ghost: 'bg-transparent text-ink-2 border border-transparent hover:bg-surface-2 hover:text-ink',
+    danger: 'bg-red text-white border border-transparent hover:opacity-90',
+  };
+  return cx(
+    'inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap transition-colors',
+    tailles[size],
+    variantes[variant],
+  );
+}
+
 // ─── Bouton ─────────────────────────────────────────────────────────────────
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
-  size?: 'sm' | 'md';
+  variant?: VarianteBouton;
+  size?: TailleBouton;
   loading?: boolean;
   icon?: LucideIcon;
 }
@@ -35,26 +65,11 @@ export function Button({
   type = 'button',
   ...props
 }: ButtonProps) {
-  const tailles = {
-    sm: 'h-8 px-2.5 text-[12.5px] gap-1.5',
-    md: 'h-9 px-3.5 text-[13.5px] gap-2',
-  };
-  const variantes = {
-    primary: 'bg-accent text-accent-fg border border-transparent hover:bg-accent-2',
-    secondary: 'bg-surface text-ink border border-line-strong hover:border-ink-2 hover:bg-paper',
-    ghost: 'bg-transparent text-ink-2 border border-transparent hover:bg-surface-2 hover:text-ink',
-    danger: 'bg-red text-white border border-transparent hover:opacity-90',
-  };
   return (
     <button
       type={type}
       disabled={disabled || loading}
-      className={cx(
-        'inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        tailles[size],
-        variantes[variant],
-        className,
-      )}
+      className={cx(classesBouton(variant, size), 'disabled:cursor-not-allowed disabled:opacity-50', className)}
       {...props}
     >
       {loading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : Icon ? <Icon size={15} aria-hidden="true" /> : null}
@@ -95,31 +110,14 @@ export function LienBouton({
   children,
 }: {
   to: RouteApp;
-  variant?: 'primary' | 'secondary' | 'ghost';
-  size?: 'sm' | 'md';
+  variant?: Exclude<VarianteBouton, 'danger'>;
+  size?: TailleBouton;
   icon?: LucideIcon;
   className?: string;
   children: ReactNode;
 }) {
-  const tailles = {
-    sm: 'h-8 px-2.5 text-[12.5px] gap-1.5',
-    md: 'h-9 px-3.5 text-[13.5px] gap-2',
-  };
-  const variantes = {
-    primary: 'bg-accent text-accent-fg border border-transparent hover:bg-accent-2',
-    secondary: 'bg-surface text-ink border border-line-strong hover:border-ink-2 hover:bg-paper',
-    ghost: 'bg-transparent text-ink-2 border border-transparent hover:bg-surface-2 hover:text-ink',
-  };
   return (
-    <Link
-      to={to}
-      className={cx(
-        'inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap transition-colors',
-        tailles[size],
-        variantes[variant],
-        className,
-      )}
-    >
+    <Link to={to} className={cx(classesBouton(variant, size), className)}>
       {Icon ? <Icon size={15} aria-hidden="true" /> : null}
       {children}
     </Link>
@@ -509,6 +507,70 @@ export function Alert({ children, tone = 'danger' }: { children: ReactNode; tone
     >
       <AlertCircle size={15} className="mt-0.5 shrink-0" aria-hidden="true" />
       <div>{children}</div>
+    </div>
+  );
+}
+
+// ─── Fenêtre modale ─────────────────────────────────────────────────────────
+
+export function Modal({
+  ouvert,
+  onFermer,
+  titre,
+  description,
+  children,
+  footer,
+  large = false,
+}: {
+  ouvert: boolean;
+  onFermer: () => void;
+  titre: string;
+  description?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  large?: boolean;
+}) {
+  useEffect(() => {
+    if (!ouvert) return;
+    const surTouche = (evenement: KeyboardEvent) => {
+      if (evenement.key === 'Escape') onFermer();
+    };
+    document.addEventListener('keydown', surTouche);
+    return () => document.removeEventListener('keydown', surTouche);
+  }, [ouvert, onFermer]);
+
+  if (!ouvert) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/45 p-4 pt-[7vh]"
+      onMouseDown={(evenement) => {
+        if (evenement.target === evenement.currentTarget) onFermer();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={titre}
+        className={cx(
+          'w-full rounded-lg border border-line bg-surface shadow-xl',
+          large ? 'max-w-2xl' : 'max-w-lg',
+        )}
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-line px-5 py-3.5">
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-semibold text-ink">{titre}</h2>
+            {description !== undefined ? <p className="mt-0.5 text-[12.5px] text-muted">{description}</p> : null}
+          </div>
+          <IconButton label="Fermer" icon={X} onClick={onFermer} />
+        </header>
+        <div className="px-5 py-4">{children}</div>
+        {footer !== undefined ? (
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3">
+            {footer}
+          </footer>
+        ) : null}
+      </div>
     </div>
   );
 }

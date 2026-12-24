@@ -1,15 +1,20 @@
 import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@scolango/db';
 import {
+  analyserImportEleves,
+  changerStatutInscriptionSchema,
   creerEleveSchema,
   elevesQuerySchema,
   formatMatricule,
   idParamSchema,
+  importElevesSchema,
+  modifierEleveSchema,
   montantDu,
   montantFacture,
   solde,
   statutSolde,
   totalPaye,
+  type CreerEleveInput,
 } from '@scolango/domain';
 import { badRequest, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
@@ -230,6 +235,368 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
         prenom: resultat.eleve.prenom,
       },
     });
+  });
+
+  // ─── Import CSV d'élèves ──────────────────────────────────────────────────
+  interface LigneImportResultat {
+    numero: number;
+    valide: boolean;
+    erreurs: string[];
+    eleve: { nom: string; prenom: string; sexe: string; dateNaissance: string };
+    classe: string;
+    classeId: string | null;
+    donnees?: { eleve: Omit<CreerEleveInput, 'inscription'>; classeId: string };
+  }
+
+  app.post('/import', { preHandler: [app.requirePermission('eleves.ecrire')] }, async (request, reply) => {
+    const auth = request.authUser!;
+    const input = parseOrThrow(importElevesSchema, request.body);
+
+    const annee = await app.prisma.anneeScolaire.findFirst({
+      where: { id: input.anneeScolaireId, ecoleId: auth.ecoleId },
+      select: { id: true, dateDebut: true },
+    });
+    if (!annee) throw badRequest('ANNEE_INVALIDE', 'Année scolaire introuvable.');
+
+    const classes = await app.prisma.classe.findMany({
+      where: { ecoleId: auth.ecoleId, anneeScolaireId: annee.id },
+      select: { id: true, nom: true },
+    });
+    const classeParNom = new Map(classes.map((c) => [c.nom.trim().toLowerCase(), c]));
+    const classeParId = new Map(classes.map((c) => [c.id, c]));
+    if (input.classeId && !classeParId.has(input.classeId)) {
+      throw badRequest('CLASSE_INVALIDE', 'La classe par défaut n’appartient pas à l’année choisie.');
+    }
+    const classeDefaut = input.classeId ? classeParId.get(input.classeId)! : null;
+
+    const normaliser = (v: string) =>
+      v
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    const cleEleve = (nom: string, prenom: string, dateIso: string) =>
+      `${normaliser(nom)}|${normaliser(prenom)}|${dateIso.slice(0, 10)}`;
+
+    const [existants, rapport] = await Promise.all([
+      app.prisma.eleve.findMany({
+        where: { ecoleId: auth.ecoleId },
+        select: { matricule: true, nom: true, prenom: true, dateNaissance: true },
+      }),
+      Promise.resolve(analyserImportEleves(input.csv)),
+    ]);
+    const dejaPresents = new Map(
+      existants.map((e) => [
+        cleEleve(e.nom, e.prenom, e.dateNaissance.toISOString().slice(0, 10)),
+        e.matricule,
+      ]),
+    );
+    const vusDansFichier = new Map<string, number>();
+
+    const lignes: LigneImportResultat[] = rapport.lignes.map((ligne) => {
+      if (!ligne.valide || !ligne.donnees) {
+        return {
+          numero: ligne.numero,
+          valide: false,
+          erreurs: ligne.erreurs,
+          eleve: {
+            nom: ligne.brut.nom ?? '',
+            prenom: ligne.brut.prenom ?? '',
+            sexe: ligne.brut.sexe ?? '',
+            dateNaissance: ligne.brut.dateNaissance ?? '',
+          },
+          classe: ligne.brut.classe ?? '',
+          classeId: null,
+        };
+      }
+      const erreurs = [...ligne.erreurs];
+      const d = ligne.donnees.eleve;
+      const demande = ligne.donnees.classe;
+      let classe: { id: string; nom: string } | null = null;
+      if (demande) {
+        const trouvee = classeParNom.get(demande.trim().toLowerCase());
+        if (trouvee) classe = trouvee;
+        else erreurs.push(`Classe « ${demande} » introuvable pour cette année.`);
+      } else if (classeDefaut) {
+        classe = classeDefaut;
+      } else {
+        erreurs.push('Aucune classe : renseignez la colonne « classe » ou choisissez une classe par défaut.');
+      }
+
+      const cle = cleEleve(d.nom, d.prenom, d.dateNaissance);
+      const existant = dejaPresents.get(cle);
+      if (existant) {
+        erreurs.push(`Doublon probable : un élève avec ce nom, prénom et date de naissance existe déjà (${existant}).`);
+      }
+      const dejaVu = vusDansFichier.get(cle);
+      if (dejaVu !== undefined) erreurs.push(`Doublon dans le fichier : déjà présent à la ligne ${dejaVu}.`);
+      else vusDansFichier.set(cle, ligne.numero);
+
+      const valide = erreurs.length === 0 && classe !== null;
+      return {
+        numero: ligne.numero,
+        valide,
+        erreurs,
+        eleve: { nom: d.nom, prenom: d.prenom, sexe: d.sexe, dateNaissance: d.dateNaissance },
+        classe: classe?.nom ?? demande ?? '',
+        classeId: classe?.id ?? null,
+        ...(valide && classe ? { donnees: { eleve: d, classeId: classe.id } } : {}),
+      };
+    });
+
+    const valides = lignes.filter((l) => l.valide && l.donnees);
+    const resume = {
+      dryRun: input.dryRun === true,
+      colonnesManquantes: rapport.colonnesManquantes,
+      colonnesIgnorees: rapport.colonnesIgnorees,
+      total: lignes.length,
+      valides: valides.length,
+      invalides: lignes.length - valides.length,
+      importes: 0,
+      lignes: lignes.map((l) => ({
+        numero: l.numero,
+        valide: l.valide,
+        erreurs: l.erreurs,
+        eleve: l.eleve,
+        classe: l.classe,
+        classeId: l.classeId,
+      })),
+    };
+
+    if (input.dryRun || valides.length === 0) return reply.send(resume);
+
+    const anneeDebut = annee.dateDebut.getUTCFullYear();
+    const cleSequence = `MATRICULE:${anneeDebut}`;
+    const crees = await app.prisma.$transaction(
+      async (tx) => {
+        const sequence = await tx.sequence.upsert({
+          where: { ecoleId_cle: { ecoleId: auth.ecoleId, cle: cleSequence } },
+          create: { ecoleId: auth.ecoleId, cle: cleSequence, valeur: valides.length },
+          update: { valeur: { increment: valides.length } },
+        });
+        let curseur = sequence.valeur - valides.length;
+        const resultat: Array<{ id: string; matricule: string; nom: string; prenom: string; classe: string }> = [];
+
+        for (const ligne of valides) {
+          curseur += 1;
+          const d = ligne.donnees!.eleve;
+          const matricule = formatMatricule(anneeDebut, curseur);
+          const eleve = await tx.eleve.create({
+            data: {
+              ecoleId: auth.ecoleId,
+              matricule,
+              nom: d.nom,
+              prenom: d.prenom,
+              sexe: d.sexe,
+              dateNaissance: new Date(`${d.dateNaissance}T00:00:00.000Z`),
+              lieuNaissance: d.lieuNaissance ?? null,
+              telephone: d.telephone ?? null,
+              adresse: d.adresse ?? null,
+            },
+          });
+          if (d.tuteur) {
+            const tuteur = await tx.tuteur.create({
+              data: {
+                ecoleId: auth.ecoleId,
+                nom: d.tuteur.nom,
+                prenom: d.tuteur.prenom,
+                lien: d.tuteur.lien,
+                telephone: d.tuteur.telephone ?? null,
+                email: d.tuteur.email ?? null,
+              },
+            });
+            await tx.eleveTuteur.create({
+              data: { eleveId: eleve.id, tuteurId: tuteur.id, prioritaire: true },
+            });
+          }
+          await tx.inscription.create({
+            data: {
+              ecoleId: auth.ecoleId,
+              eleveId: eleve.id,
+              anneeScolaireId: annee.id,
+              classeId: ligne.donnees!.classeId,
+              statut: 'actif',
+              dateEntree: new Date(),
+            },
+          });
+          resultat.push({
+            id: eleve.id,
+            matricule,
+            nom: eleve.nom,
+            prenom: eleve.prenom,
+            classe: ligne.classe,
+          });
+        }
+        return resultat;
+      },
+      { timeout: 120_000 },
+    );
+
+    await journaliser(app, {
+      action: 'eleves.importer',
+      entite: 'Eleve',
+      entiteId: null,
+      apres: {
+        importes: crees.length,
+        ignores: lignes.length - crees.length,
+        classeDefaut: classeDefaut?.nom ?? null,
+      },
+      utilisateur: auth,
+      ip: request.ip,
+    });
+
+    return reply.code(201).send({ ...resume, importes: crees.length, crees });
+  });
+
+  // ─── Modification de la fiche élève ───────────────────────────────────────
+  app.patch('/:id', { preHandler: [app.requirePermission('eleves.ecrire')] }, async (request) => {
+    const auth = request.authUser!;
+    const { id } = parseOrThrow(idParamSchema, request.params);
+    const input = parseOrThrow(modifierEleveSchema, request.body);
+
+    const naissance = new Date(`${input.dateNaissance}T00:00:00.000Z`);
+    if (Number.isNaN(naissance.getTime())) {
+      throw badRequest('DATE_INVALIDE', 'Date de naissance invalide.');
+    }
+    if (naissance.getTime() > Date.now()) {
+      throw badRequest('DATE_INVALIDE', 'La date de naissance ne peut pas être dans le futur.');
+    }
+
+    const eleve = await app.prisma.eleve.findFirst({
+      where: { id, ecoleId: auth.ecoleId },
+      select: {
+        id: true,
+        nom: true,
+        prenom: true,
+        tuteurs: {
+          orderBy: { prioritaire: 'desc' },
+          take: 1,
+          select: { tuteurId: true },
+        },
+      },
+    });
+    if (!eleve) throw notFound('Élève introuvable.');
+
+    const tuteurPrincipalId = eleve.tuteurs[0]?.tuteurId ?? null;
+    const tuteur = input.tuteur;
+
+    await app.prisma.$transaction(async (tx) => {
+      await tx.eleve.update({
+        where: { id },
+        data: {
+          nom: input.nom,
+          prenom: input.prenom,
+          sexe: input.sexe,
+          dateNaissance: naissance,
+          lieuNaissance: input.lieuNaissance ?? null,
+          telephone: input.telephone ?? null,
+          adresse: input.adresse ?? null,
+        },
+      });
+
+      if (!tuteur) return;
+      const donneesTuteur = {
+        nom: tuteur.nom,
+        prenom: tuteur.prenom,
+        lien: tuteur.lien,
+        telephone: tuteur.telephone ?? null,
+        email: tuteur.email ?? null,
+      };
+
+      if (tuteur.id) {
+        const lien = await tx.eleveTuteur.findUnique({
+          where: { eleveId_tuteurId: { eleveId: id, tuteurId: tuteur.id } },
+          select: { eleveId: true },
+        });
+        if (!lien) throw badRequest('TUTEUR_INVALIDE', 'Ce tuteur n’est pas rattaché à l’élève.');
+        await tx.tuteur.update({ where: { id: tuteur.id }, data: donneesTuteur });
+      } else if (tuteurPrincipalId) {
+        await tx.tuteur.update({ where: { id: tuteurPrincipalId }, data: donneesTuteur });
+      } else {
+        const cree = await tx.tuteur.create({
+          data: { ecoleId: auth.ecoleId, ...donneesTuteur },
+        });
+        await tx.eleveTuteur.create({
+          data: { eleveId: id, tuteurId: cree.id, prioritaire: true },
+        });
+      }
+    });
+
+    await journaliser(app, {
+      action: 'eleve.modifier',
+      entite: 'Eleve',
+      entiteId: id,
+      avant: { nom: eleve.nom, prenom: eleve.prenom },
+      apres: { nom: input.nom, prenom: input.prenom, tuteur: Boolean(tuteur) },
+      utilisateur: auth,
+      ip: request.ip,
+    });
+
+    return { ok: true, id };
+  });
+
+  // ─── Changement de statut d'inscription (transfert, abandon, exclusion…) ───
+  app.post('/:id/statut', { preHandler: [app.requirePermission('eleves.ecrire')] }, async (request) => {
+    const auth = request.authUser!;
+    const { id } = parseOrThrow(idParamSchema, request.params);
+    const input = parseOrThrow(changerStatutInscriptionSchema, request.body);
+
+    const eleve = await app.prisma.eleve.findFirst({
+      where: { id, ecoleId: auth.ecoleId },
+      select: {
+        id: true,
+        inscriptions: {
+          orderBy: { dateEntree: 'desc' },
+          select: {
+            id: true,
+            statut: true,
+            anneeScolaire: { select: { active: true, libelle: true } },
+          },
+        },
+      },
+    });
+    if (!eleve) throw notFound('Élève introuvable.');
+
+    const inscription = input.inscriptionId
+      ? eleve.inscriptions.find((i) => i.id === input.inscriptionId)
+      : (eleve.inscriptions.find((i) => i.anneeScolaire.active) ?? eleve.inscriptions[0]);
+    if (!inscription) {
+      throw badRequest(
+        input.inscriptionId ? 'INSCRIPTION_INVALIDE' : 'INSCRIPTION_ABSENTE',
+        input.inscriptionId
+          ? 'Inscription introuvable pour cet élève.'
+          : 'Cet élève n’a aucune inscription.',
+      );
+    }
+
+    let dateSortie: Date | null = null;
+    if (input.statut !== 'actif') {
+      dateSortie = input.dateSortie ? new Date(`${input.dateSortie}T00:00:00.000Z`) : new Date();
+      if (Number.isNaN(dateSortie.getTime())) {
+        throw badRequest('DATE_INVALIDE', 'Date de sortie invalide.');
+      }
+    }
+
+    await app.prisma.inscription.update({
+      where: { id: inscription.id },
+      data: {
+        statut: input.statut,
+        dateSortie,
+        motif: input.statut === 'actif' ? null : (input.motif ?? null),
+      },
+    });
+
+    await journaliser(app, {
+      action: 'eleve.statut',
+      entite: 'Inscription',
+      entiteId: inscription.id,
+      avant: { statut: inscription.statut },
+      apres: { statut: input.statut, motif: input.motif ?? null, eleveId: id },
+      utilisateur: auth,
+      ip: request.ip,
+    });
+
+    return { ok: true, inscriptionId: inscription.id, statut: input.statut };
   });
 
   app.get('/:id', { preHandler: [app.requirePermission('eleves.lire')] }, async (request) => {

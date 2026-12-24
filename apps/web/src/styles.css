@@ -109,4 +109,53 @@
   .no-print {
     display: none !important;
   }
+
+  /* Impression : on force la palette claire, on libère la marge de la barre latérale
+     et on évite de couper une carte scolaire entre deux pages. */
+  :root,
+  :root[data-theme='dark'] {
+    --paper: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f0eee8;
+    --ink: #111111;
+    --ink-2: #333333;
+    --muted: #555555;
+    --line: #cccccc;
+    --line-strong: #999999;
+    --accent: #0e5a45;
+    --accent-2: #0a4636;
+    --accent-fg: #ffffff;
+    --accent-soft: #dfede6;
+    --amber: #8b5310;
+    --amber-soft: #f5e8d6;
+    --red: #922d2a;
+    --red-soft: #f5e0dd;
+    --ok: #1a6749;
+    --ok-soft: #deefe6;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+
+  .app-main {
+    padding-left: 0 !important;
+  }
+
+  main {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+
+  .carte-scolaire {
+    break-inside: avoid;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .cartes-grille {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10mm !important;
+  }
 }

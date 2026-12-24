@@ -1,8 +1,10 @@
 import {
+  BookOpen,
   Building2,
   CalendarCheck,
   CalendarRange,
   ClipboardList,
+  CreditCard,
   LayoutDashboard,
   Layers,
   ScrollText,
@@ -18,8 +20,11 @@ export type RouteApp =
   | '/login'
   | '/eleves'
   | '/eleves/nouveau'
+  | '/eleves/import'
   | '/classes'
   | '/classes/nouvelle'
+  | '/matieres'
+  | '/cartes'
   | '/notes'
   | '/presences'
   | '/emploi-du-temps'
@@ -55,6 +60,8 @@ export const NAVIGATION: GroupeNavigation[] = [
     items: [
       { to: '/eleves', label: 'Élèves', icon: Users, permission: 'eleves.lire' },
       { to: '/classes', label: 'Classes', icon: Layers, permission: 'classes.lire' },
+      { to: '/matieres', label: 'Matières', icon: BookOpen, permission: 'matieres.lire' },
+      { to: '/cartes', label: 'Cartes scolaires', icon: CreditCard, permission: 'eleves.lire' },
     ],
   },
   {

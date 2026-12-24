@@ -3,6 +3,7 @@
  * Toute entrée externe (corps, paramètres de requête) passe par l'un d'eux.
  */
 import { z } from 'zod';
+import { ROLES } from './rbac.js';
 
 export const emailSchema = z
   .string()
@@ -42,15 +43,32 @@ export const idParamSchema = z.object({
 
 export const sexeSchema = z.enum(['M', 'F']);
 
+export const dateIsoSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ.')
+  .refine((v) => !Number.isNaN(Date.parse(v)), 'Date invalide.');
+
+/** Texte facultatif : chaîne vide → null (permet d'effacer une valeur existante). */
+const texteFacultatif = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((v) => (v === '' ? null : v));
+
+const emailFacultatif = z
+  .union([emailSchema, z.literal(''), z.null()])
+  .optional()
+  .transform((v) => (v === '' || v === undefined ? null : v));
+
 /** Élève + tuteur + inscription : utilisé par la création d'élève (phase 2). */
 export const creerEleveSchema = z.object({
   nom: z.string().trim().min(2, 'Le nom est requis.').max(80),
   prenom: z.string().trim().min(2, 'Le prénom est requis.').max(80),
   sexe: sexeSchema,
-  dateNaissance: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date attendue au format AAAA-MM-JJ.')
-    .refine((v) => !Number.isNaN(Date.parse(v)), 'Date de naissance invalide.'),
+  dateNaissance: dateIsoSchema,
   lieuNaissance: z.string().trim().max(80).optional(),
   telephone: z.string().trim().max(30).optional(),
   adresse: z.string().trim().max(200).optional(),
@@ -102,3 +120,118 @@ export const creerClasseSchema = z.object({
   frais: fraisClasseSchema.optional(),
 });
 export type CreerClasseInput = z.infer<typeof creerClasseSchema>;
+
+/** Modification d'une classe : l'année scolaire reste celle de la création. */
+export const modifierClasseSchema = creerClasseSchema.omit({ anneeScolaireId: true }).extend({
+  serieId: z.string().min(1).nullable().optional(),
+  capacite: z.coerce.number().int().min(1).max(200).nullable().optional(),
+  profPrincipalId: z.string().min(1).nullable().optional(),
+  frais: fraisClasseSchema.nullable().optional(),
+});
+export type ModifierClasseInput = z.infer<typeof modifierClasseSchema>;
+
+// ─── Modification d'un élève, statut d'inscription ──────────────────────────
+
+export const modifierEleveSchema = z.object({
+  nom: z.string().trim().min(2, 'Le nom est requis.').max(80),
+  prenom: z.string().trim().min(2, 'Le prénom est requis.').max(80),
+  sexe: sexeSchema,
+  dateNaissance: dateIsoSchema,
+  lieuNaissance: texteFacultatif(80),
+  telephone: texteFacultatif(30),
+  adresse: texteFacultatif(200),
+  tuteur: z
+    .object({
+      id: z.string().min(1).optional(),
+      nom: z.string().trim().min(2, 'Le nom du tuteur est requis.').max(80),
+      prenom: z.string().trim().min(2, 'Le prénom du tuteur est requis.').max(80),
+      lien: z.string().trim().min(2).max(40),
+      telephone: texteFacultatif(30),
+      email: emailFacultatif,
+    })
+    .optional(),
+});
+export type ModifierEleveInput = z.infer<typeof modifierEleveSchema>;
+
+export const STATUTS_INSCRIPTION = ['actif', 'transfere', 'abandon', 'exclu', 'diplome'] as const;
+export const statutInscriptionSchema = z.enum(STATUTS_INSCRIPTION);
+
+export const changerStatutInscriptionSchema = z.object({
+  inscriptionId: z.string().min(1).optional(),
+  statut: statutInscriptionSchema,
+  motif: z.string().trim().max(200).optional(),
+  dateSortie: dateIsoSchema.optional(),
+});
+export type ChangerStatutInscriptionInput = z.infer<typeof changerStatutInscriptionSchema>;
+
+// ─── Référentiel : matières ─────────────────────────────────────────────────
+
+export const codeMatiereSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9][A-Z0-9_-]{1,14}$/, 'Code attendu : 2 à 15 caractères (A-Z, 0-9, - ou _).');
+
+export const creerMatiereSchema = z.object({
+  code: codeMatiereSchema,
+  nom: z.string().trim().min(2, 'Le nom est requis.').max(80),
+  groupe: texteFacultatif(40),
+});
+export type CreerMatiereInput = z.infer<typeof creerMatiereSchema>;
+
+export const modifierMatiereSchema = z.object({
+  code: codeMatiereSchema.optional(),
+  nom: z.string().trim().min(2, 'Le nom est requis.').max(80).optional(),
+  groupe: texteFacultatif(40),
+});
+export type ModifierMatiereInput = z.infer<typeof modifierMatiereSchema>;
+
+// ─── Comptes utilisateurs ───────────────────────────────────────────────────
+
+export const roleAttribuableSchema = z
+  .enum(ROLES)
+  .refine((r) => r !== 'superadmin', 'Le rôle super administrateur ne peut pas être attribué.');
+
+export const motDePasseSchema = z
+  .string()
+  .min(8, 'Mot de passe : 8 caractères minimum.')
+  .max(200, 'Mot de passe trop long.');
+
+export const creerUtilisateurSchema = z.object({
+  email: emailSchema,
+  nom: z.string().trim().min(2, 'Le nom est requis.').max(80),
+  prenom: z.string().trim().min(2, 'Le prénom est requis.').max(80),
+  role: roleAttribuableSchema,
+  telephone: texteFacultatif(30),
+  specialite: texteFacultatif(80),
+  motDePasse: motDePasseSchema.optional(),
+});
+export type CreerUtilisateurInput = z.infer<typeof creerUtilisateurSchema>;
+
+export const modifierUtilisateurSchema = z.object({
+  email: emailSchema.optional(),
+  nom: z.string().trim().min(2, 'Le nom est requis.').max(80).optional(),
+  prenom: z.string().trim().min(2, 'Le prénom est requis.').max(80).optional(),
+  role: roleAttribuableSchema.optional(),
+  telephone: texteFacultatif(30),
+  specialite: texteFacultatif(80),
+  actif: z.boolean().optional(),
+});
+export type ModifierUtilisateurInput = z.infer<typeof modifierUtilisateurSchema>;
+
+export const reinitialiserMotDePasseSchema = z.object({
+  motDePasse: motDePasseSchema.optional(),
+});
+
+// ─── Import d'élèves (CSV) ──────────────────────────────────────────────────
+
+export const importElevesSchema = z.object({
+  csv: z
+    .string()
+    .min(1, 'Le fichier est vide.')
+    .max(500_000, 'Fichier trop volumineux (500 000 caractères maximum).'),
+  anneeScolaireId: z.string().min(1, 'Année scolaire manquante.'),
+  classeId: z.string().min(1).optional(),
+  dryRun: z.boolean().optional(),
+});
+export type ImportElevesInput = z.infer<typeof importElevesSchema>;

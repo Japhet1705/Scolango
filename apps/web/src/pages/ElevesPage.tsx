@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
-import { ArrowUpRight, Plus, Search, Users } from 'lucide-react';
+import { ArrowUpRight, Plus, Search, Upload, Users } from 'lucide-react';
 import { can } from '@scolango/domain';
 import { useAuth } from '@/lib/auth';
 import { useClasses, useEleves } from '@/lib/queries';
@@ -64,9 +64,14 @@ export function ElevesPage() {
         }
         actions={
           peutCreer ? (
-            <LienBouton to="/eleves/nouveau" icon={Plus}>
-              Nouvel élève
-            </LienBouton>
+            <>
+              <LienBouton to="/eleves/import" variant="secondary" icon={Upload}>
+                Importer
+              </LienBouton>
+              <LienBouton to="/eleves/nouveau" icon={Plus}>
+                Nouvel élève
+              </LienBouton>
+            </>
           ) : undefined
         }
       />

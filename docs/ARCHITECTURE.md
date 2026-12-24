@@ -82,6 +82,37 @@ l'année demandée et que la date de naissance n'est pas dans le futur.
 l'année (409), série d'un autre niveau (400), matière ou enseignant hors établissement (400).
 Le référentiel des formulaires est exposé par `GET /api/referentiel`.
 
+### Cycle de vie (P2)
+
+- `GET /api/classes/:id`, `PATCH /api/classes/:id` (nom, niveau, série, capacité, professeur
+  principal, matières et frais) : une matière qui porte déjà des notes ne peut pas être retirée
+  de la classe (`MATIERE_AVEC_NOTES`, 409) ; `frais: null` supprime les frais de l'année.
+  `DELETE /api/classes/:id` est refusé dès qu'une inscription existe (`CLASSE_UTILISEE`).
+- `PATCH /api/eleves/:id` : identité + tuteur prioritaire (créé s'il n'existe pas, mis à jour
+  sinon) ; `POST /api/eleves/:id/statut` : `{ statut, motif?, dateSortie? }` sur l'inscription
+  active (ou `inscriptionId`) ; le retour à `actif` efface la date de sortie et le motif.
+- `POST /api/eleves/import` : `{ csv, anneeScolaireId, classeId?, dryRun? }`. L'analyse est faite
+  dans le domaine (`analyserImportEleves`) : séparateur détecté (`;`, `,`, tabulation), en-têtes
+  normalisés (accents/casse), dates `AAAA-MM-JJ` ou `JJ/MM/AAAA`, sexe M/F/Fille/Garçon. L'API
+  ajoute la résolution de classe (colonne `classe` ou classe par défaut) et la détection des
+  doublons (nom + prénom + date de naissance, dans la base et dans le fichier). `dryRun: true`
+  renvoie le rapport sans écrire ; sinon les lignes valides sont créées en une transaction
+  (séquence de matricule incrémentée du nombre de lignes) et les lignes en erreur sont ignorées
+  puis listées.
+- `GET/POST/PATCH/DELETE /api/matieres` (`matieres.lire` / `matieres.ecrire`) : code en
+  majuscules unique par école, refus de suppression si une `ClasseMatiere` ou un `Creneau`
+  l'utilise (`MATIERE_UTILISEE`, 409).
+- `POST /api/utilisateurs`, `PATCH /api/utilisateurs/:id`,
+  `POST /api/utilisateurs/:id/reinitialiser-mot-de-passe` (`utilisateurs.gerer`) : mot de passe
+  généré (12 caractères) s'il n'est pas fourni et renvoyé une seule fois ; un compte désactivé
+  perd ses sessions ; garde-fous : pas d'auto-désactivation ni d'auto-changement de rôle, il
+  reste toujours au moins un administrateur actif, le rôle `superadmin` n'est pas attribuable
+  par l'API.
+- **Cartes scolaires** : composant `CarteEleve` (340 × 214 px) utilisé par
+  `/eleves/:id/carte` et `/cartes` (planche par classe). L'impression est gérée en CSS
+  (`@media print` dans `styles.css`) : masquage de la navigation, palette claire forcée,
+  `print-color-adjust: exact`, 2 cartes par ligne et `break-inside: avoid`.
+
 ## Gestion des erreurs
 
 Toutes les erreurs sortent au format :
@@ -96,11 +127,17 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
 ## Front
 
 - **Routes** (TanStack Router, code-based) : `/`, `/login`, `/eleves`, `/eleves/nouveau`,
-  `/eleves/$eleveId`, `/classes`, `/classes/nouvelle`, `/notes`, `/presences`,
-  `/emploi-du-temps`, `/finance`, `/etablissement`, `/utilisateurs`, `/journal`.
-- **État serveur** : TanStack Query (`useDashboard`, `useEleves`, `useClasses`, `useEleve`,
-  `useUtilisateurs`, `useJournal`, `useEtablissement`). Les pages sont chargées à la demande
-  (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau de bord).
+  `/eleves/import`, `/eleves/$eleveId`, `/eleves/$eleveId/modifier`, `/eleves/$eleveId/carte`,
+  `/classes`, `/classes/nouvelle`, `/classes/$classeId/modifier`, `/matieres`, `/cartes`,
+  `/notes`, `/presences`, `/emploi-du-temps`, `/finance`, `/etablissement`, `/utilisateurs`,
+  `/journal`.
+- **État serveur** : TanStack Query (`useDashboard`, `useEleves`, `useClasses`, `useClasse`,
+  `useMatieres`, `useEleve`, `useUtilisateurs`, `useJournal`, `useEtablissement`,
+  `useReferentiel`) et mutations avec invalidation (`useCreerClasse`, `useModifierClasse`,
+  `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`, `useChangerStatutEleve`,
+  `useImporterEleves`, `useCreerMatiere`, `useModifierMatiere`, `useSupprimerMatiere`,
+  `useCreerUtilisateur`, `useModifierUtilisateur`, `useReinitialiserMotDePasse`). Les pages
+  sont chargées à la demande (chunks séparés ; Recharts n'est téléchargé qu'avec le tableau de bord).
 - **Design system** : tokens CSS (`--paper`, `--surface`, `--ink`, `--accent`…) exposés à
   Tailwind 4 via `@theme inline`, thème clair par défaut + thème sombre (`data-theme="dark"`),
   primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, Avatar, StatCard,

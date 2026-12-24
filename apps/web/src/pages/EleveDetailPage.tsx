@@ -1,15 +1,22 @@
+import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
   ArrowLeft,
+  ArrowRightLeft,
   CalendarDays,
+  CreditCard,
   MapPin,
+  Pencil,
   Phone,
   ReceiptText,
   ShieldAlert,
   UserRound,
 } from 'lucide-react';
+import { can } from '@scolango/domain';
 import { ApiError } from '@/lib/api';
-import { useEleve } from '@/lib/queries';
+import { useAuth } from '@/lib/auth';
+import { useChangerStatutEleve, useEleve } from '@/lib/queries';
+import type { StatutInscription } from '@/lib/types';
 import {
   formatDate,
   formatDecimal,
@@ -21,17 +28,23 @@ import {
   nomComplet,
 } from '@/lib/format';
 import {
+  Alert,
   Avatar,
   Badge,
+  Button,
   Card,
   EmptyState,
   ErrorState,
+  Input,
+  Modal,
   PageHeader,
   ProgressBar,
+  Select,
   Skeleton,
   Table,
   Td,
   Th,
+  classesBouton,
   type Tonalite,
 } from '@/components/ui';
 
@@ -41,6 +54,8 @@ const TONS_SOLDE: Record<string, Tonalite> = {
   impaye: 'danger',
   trop_percu: 'accent',
 };
+
+const STATUTS_INSCRIPTION: StatutInscription[] = ['actif', 'transfere', 'abandon', 'exclu', 'diplome'];
 
 function Meta({
   icone: Icone,
@@ -63,7 +78,16 @@ function Meta({
 }
 
 export function EleveDetailPage({ id }: { id: string }) {
+  const { auth } = useAuth();
+  const peutEcrire = auth.status === 'auth' && can(auth.user.role, 'eleves.ecrire');
   const { data, isLoading, isError, error, refetch } = useEleve(id);
+  const changerStatut = useChangerStatutEleve(id);
+
+  const [statutOuvert, setStatutOuvert] = useState(false);
+  const [nouveauStatut, setNouveauStatut] = useState<StatutInscription>('actif');
+  const [motifStatut, setMotifStatut] = useState('');
+  const [dateSortie, setDateSortie] = useState('');
+  const [erreurStatut, setErreurStatut] = useState<string | null>(null);
 
   const retour = (
     <Link
@@ -115,6 +139,32 @@ export function EleveDetailPage({ id }: { id: string }) {
   const inscriptionCourante = inscriptions.find((i) => i.anneeScolaire.active) ?? inscriptions[0] ?? null;
   const statut = inscriptionCourante?.statut ?? 'actif';
 
+  function ouvrirStatut() {
+    setNouveauStatut(statut);
+    setMotifStatut(inscriptionCourante?.motif ?? '');
+    setDateSortie(inscriptionCourante?.dateSortie ? inscriptionCourante.dateSortie.slice(0, 10) : '');
+    setErreurStatut(null);
+    setStatutOuvert(true);
+  }
+
+  async function validerStatut() {
+    setErreurStatut(null);
+    try {
+      await changerStatut.mutateAsync({
+        statut: nouveauStatut,
+        ...(nouveauStatut !== 'actif'
+          ? {
+              ...(motifStatut.trim() ? { motif: motifStatut.trim() } : {}),
+              ...(dateSortie ? { dateSortie } : {}),
+            }
+          : {}),
+      });
+      setStatutOuvert(false);
+    } catch (err) {
+      setErreurStatut(err instanceof ApiError ? err.message : 'Changement de statut impossible. Réessayez.');
+    }
+  }
+
   return (
     <div>
       {retour}
@@ -126,6 +176,31 @@ export function EleveDetailPage({ id }: { id: string }) {
           <>
             <span className="font-mono text-[12.5px]">{eleve.matricule}</span>
             {inscriptionCourante ? ` · ${inscriptionCourante.classe.nom} · ${inscriptionCourante.anneeScolaire.libelle}` : ''}
+          </>
+        }
+        actions={
+          <>
+            <Link
+              to="/eleves/$eleveId/carte"
+              params={{ eleveId: id }}
+              className={classesBouton('secondary', 'md')}
+            >
+              <CreditCard size={15} aria-hidden="true" /> Carte scolaire
+            </Link>
+            {peutEcrire ? (
+              <>
+                <Link
+                  to="/eleves/$eleveId/modifier"
+                  params={{ eleveId: id }}
+                  className={classesBouton('secondary', 'md')}
+                >
+                  <Pencil size={15} aria-hidden="true" /> Modifier
+                </Link>
+                <Button variant="secondary" icon={ArrowRightLeft} onClick={ouvrirStatut}>
+                  Changer le statut
+                </Button>
+              </>
+            ) : null}
           </>
         }
       />
@@ -368,6 +443,65 @@ export function EleveDetailPage({ id }: { id: string }) {
           </Card>
         </div>
       </div>
+
+      <Modal
+        ouvert={statutOuvert}
+        onFermer={() => setStatutOuvert(false)}
+        titre="Changer le statut de l’inscription"
+        description={
+          inscriptionCourante
+            ? `${inscriptionCourante.classe.nom} · ${inscriptionCourante.anneeScolaire.libelle} — statut actuel : ${libelleStatutInscription(statut)}`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setStatutOuvert(false)}>
+              Annuler
+            </Button>
+            <Button loading={changerStatut.isPending} onClick={() => void validerStatut()}>
+              Enregistrer le statut
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Select
+            label="Nouveau statut"
+            value={nouveauStatut}
+            onChange={(e) => setNouveauStatut(e.target.value as StatutInscription)}
+          >
+            {STATUTS_INSCRIPTION.map((s) => (
+              <option key={s} value={s}>
+                {libelleStatutInscription(s)}
+              </option>
+            ))}
+          </Select>
+          {nouveauStatut !== 'actif' ? (
+            <>
+              <Input
+                label="Date de sortie"
+                type="date"
+                value={dateSortie}
+                onChange={(e) => setDateSortie(e.target.value)}
+                hint="Laissez vide pour la date du jour."
+              />
+              <Input
+                label="Motif (facultatif)"
+                value={motifStatut}
+                onChange={(e) => setMotifStatut(e.target.value)}
+                placeholder="Déménagement, changement d’établissement…"
+                maxLength={200}
+              />
+            </>
+          ) : (
+            <p className="text-[13px] leading-relaxed text-ink-2">
+              Réactiver l’inscription efface la date de sortie et le motif : l’élève réapparaît dans les
+              effectifs de sa classe.
+            </p>
+          )}
+          {erreurStatut ? <Alert>{erreurStatut}</Alert> : null}
+        </div>
+      </Modal>
     </div>
   );
 }

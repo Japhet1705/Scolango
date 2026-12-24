@@ -1,23 +1,45 @@
-import { Layers, Plus, UserRound } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { Layers, Pencil, Plus, Trash2, UserRound } from 'lucide-react';
 import { can } from '@scolango/domain';
+import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { useClasses } from '@/lib/queries';
+import { useClasses, useSupprimerClasse } from '@/lib/queries';
+import type { ClasseItem } from '@/lib/types';
 import { formatDate, formatMontant } from '@/lib/format';
 import {
+  Alert,
   Badge,
+  Button,
   Card,
   EmptyState,
   ErrorState,
   LienBouton,
+  Modal,
   PageHeader,
   ProgressBar,
   Skeleton,
+  classesBouton,
 } from '@/components/ui';
 
 export function ClassesPage() {
   const { auth } = useAuth();
   const peutCreer = auth.status === 'auth' && can(auth.user.role, 'classes.ecrire');
   const { data, isLoading, isError, refetch } = useClasses();
+  const supprimer = useSupprimerClasse();
+  const [aSupprimer, setASupprimer] = useState<ClasseItem | null>(null);
+  const [erreurSuppression, setErreurSuppression] = useState<string | null>(null);
+
+  async function confirmerSuppression() {
+    if (!aSupprimer) return;
+    setErreurSuppression(null);
+    try {
+      await supprimer.mutateAsync(aSupprimer.id);
+      setASupprimer(null);
+    } catch (err) {
+      setErreurSuppression(err instanceof ApiError ? err.message : 'Suppression impossible. Réessayez.');
+    }
+  }
 
   const actionsEntete = peutCreer ? (
     <LienBouton to="/classes/nouvelle" icon={Plus}>
@@ -85,9 +107,35 @@ export function ClassesPage() {
                       {classe.serie ? ` · série ${classe.serie.code}` : ''}
                     </p>
                   </div>
-                  <Badge tone="accent">
-                    {classe.effectif} / {classe.capacite ?? '—'} élèves
-                  </Badge>
+                  <div className="flex shrink-0 flex-col items-end gap-2">
+                    <Badge tone="accent">
+                      {classe.effectif} / {classe.capacite ?? '—'} élèves
+                    </Badge>
+                    {peutCreer ? (
+                      <div className="flex items-center gap-1">
+                        <Link
+                          to="/classes/$classeId/modifier"
+                          params={{ classeId: classe.id }}
+                          className={classesBouton('ghost', 'sm')}
+                          aria-label={`Modifier la classe ${classe.nom}`}
+                        >
+                          <Pencil size={14} aria-hidden="true" /> Modifier
+                        </Link>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={Trash2}
+                          aria-label={`Supprimer la classe ${classe.nom}`}
+                          onClick={() => {
+                            setErreurSuppression(null);
+                            setASupprimer(classe);
+                          }}
+                        >
+                          Supprimer
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 <ProgressBar
@@ -169,6 +217,39 @@ export function ClassesPage() {
           ))}
         </div>
       )}
+
+      <Modal
+        ouvert={aSupprimer !== null}
+        onFermer={() => setASupprimer(null)}
+        titre={`Supprimer la classe ${aSupprimer?.nom ?? ''} ?`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setASupprimer(null)}>
+              Annuler
+            </Button>
+            <Button variant="danger" icon={Trash2} loading={supprimer.isPending} onClick={() => void confirmerSuppression()}>
+              Supprimer
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] leading-relaxed text-ink-2">
+          Cette action est définitive. Une classe qui porte des inscriptions (élèves inscrits, même
+          transférés ou diplômés) ne peut pas être supprimée : elle reste dans l’historique scolaire.
+        </p>
+        {aSupprimer ? (
+          <p className="mt-2 text-[12.5px] text-muted">
+            {aSupprimer.effectif} élève{aSupprimer.effectif > 1 ? 's' : ''} actif
+            {aSupprimer.effectif > 1 ? 's' : ''} · {aSupprimer.matieres.length} matière
+            {aSupprimer.matieres.length > 1 ? 's' : ''}
+          </p>
+        ) : null}
+        {erreurSuppression ? (
+          <div className="mt-3">
+            <Alert>{erreurSuppression}</Alert>
+          </div>
+        ) : null}
+      </Modal>
     </div>
   );
 }
