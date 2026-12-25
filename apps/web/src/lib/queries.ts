@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiFetch } from './api';
+import { toast } from './toast';
 import type {
   AppelJour,
   BulletinClasseData,
@@ -182,6 +183,7 @@ export function useModifierEcole() {
     }) =>
       apiFetch<{ ecole: EtablissementInfo['ecole'] }>('/etablissement', { method: 'PUT', body: payload }),
     onSuccess: async () => {
+      toast('Paramètres de l’établissement enregistrés.');
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['etablissement'] }),
         queryClient.invalidateQueries({ queryKey: ['journal'] }),
@@ -612,6 +614,7 @@ export function useEnregistrerNotes() {
         body: payload,
       }),
     onSuccess: async () => {
+      toast('Notes enregistrées.');
       await invaliderNotes(queryClient);
     },
   });
@@ -731,6 +734,7 @@ export function useEnregistrerAppel() {
         { method: 'PUT', body: payload },
       ),
     onSuccess: async () => {
+      toast('Appel enregistré.');
       await invaliderVieScolaire(queryClient);
     },
   });
@@ -964,6 +968,7 @@ export function useEncaisserPaiement() {
         body: payload,
       }),
     onSuccess: async () => {
+      toast('Paiement encaissé, reçu émis.');
       await invaliderFinance(queryClient);
     },
   });
@@ -978,6 +983,7 @@ export function useAnnulerPaiement() {
         body: { motif },
       }),
     onSuccess: async () => {
+      toast('Paiement annulé.', 'info');
       await invaliderFinance(queryClient);
     },
   });
@@ -1181,6 +1187,7 @@ export function useChangerClasseEleve(eleveId: string) {
         { method: 'PATCH', body: { classeId } },
       ),
     onSuccess: async () => {
+      toast('Élève changé de classe.');
       await invaliderInscriptionsEleve(queryClient, eleveId);
     },
   });

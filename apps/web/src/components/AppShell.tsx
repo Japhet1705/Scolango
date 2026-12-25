@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useRouterState } from '@tanstack/react-router';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import {
   GraduationCap,
   LogOut,
   Menu,
   Moon,
+  Search,
   Sun,
   UserRound,
   X,
@@ -12,9 +13,11 @@ import {
 } from 'lucide-react';
 import { can, ROLE_LABELS, type Permission } from '@scolango/domain';
 import { useAuth } from '@/lib/auth';
-import { NAVIGATION, type ItemNavigation } from '@/lib/navigation';
+import { NAVIGATION, type ItemNavigation, type RouteApp } from '@/lib/navigation';
 import { appliquerTheme, themeInitial, type Theme } from '@/lib/theme';
 import { Avatar, IconButton, cx } from '@/components/ui';
+import { CommandPalette } from '@/components/CommandPalette';
+import { Toaster } from '@/components/Toaster';
 
 function estActif(pathname: string, item: ItemNavigation): boolean {
   if (item.exact) return pathname === item.to;
@@ -145,12 +148,59 @@ function SidebarContenu({ onNavigate }: { onNavigate?: () => void }) {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { auth } = useAuth();
+  const navigate = useNavigate();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [drawer, setDrawer] = useState(false);
+  const [paletteOuverte, setPaletteOuverte] = useState(false);
 
   useEffect(() => {
     setDrawer(false);
   }, [pathname]);
+
+  // Raccourcis clavier (L5.4) : Ctrl+K / Cmd+K ouvre la palette, « g » puis une
+  // lettre mène directement à un écran (g e = élèves, g f = finance, g t = accueil…).
+  useEffect(() => {
+    if (auth.status !== 'auth') return undefined;
+    const role = auth.user.role;
+    let dernierG = 0;
+    const cibles: Record<string, RouteApp> = {
+      t: '/', e: '/eleves', c: '/classes', m: '/matieres', k: '/cartes', n: '/notes',
+      p: '/presences', f: '/finance', s: '/pilotage', b: '/etablissement', u: '/utilisateurs', j: '/journal',
+    };
+    const enChamp = (cible: EventTarget | null): boolean =>
+      cible instanceof HTMLElement &&
+      (cible.tagName === 'INPUT' || cible.tagName === 'TEXTAREA' || cible.tagName === 'SELECT' || cible.isContentEditable);
+    const surTouche = (evenement: KeyboardEvent) => {
+      if (evenement.key === 'Escape') {
+        setPaletteOuverte(false);
+        return;
+      }
+      if ((evenement.ctrlKey || evenement.metaKey) && evenement.key.toLowerCase() === 'k') {
+        evenement.preventDefault();
+        setPaletteOuverte((ouverte) => !ouverte);
+        return;
+      }
+      if (evenement.ctrlKey || evenement.metaKey || evenement.altKey || enChamp(evenement.target)) return;
+      const touche = evenement.key.toLowerCase();
+      if (touche === 'g') {
+        dernierG = Date.now();
+        return;
+      }
+      if (dernierG === 0 || Date.now() - dernierG > 1400) return;
+      dernierG = 0;
+      const cible = cibles[touche];
+      if (!cible) return;
+      const permission =
+        cible === '/'
+          ? 'dashboard.lire'
+          : NAVIGATION.flatMap((groupe) => groupe.items).find((item) => item.to === cible)?.permission;
+      if (permission && !can(role, permission)) return;
+      evenement.preventDefault();
+      void navigate({ to: cible } as never);
+    };
+    window.addEventListener('keydown', surTouche);
+    return () => window.removeEventListener('keydown', surTouche);
+  }, [auth, navigate]);
 
   if (auth.status !== 'auth') return null;
   const { user } = auth;
@@ -195,6 +245,17 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span>{ROLE_LABELS[user.role]}</span>
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setPaletteOuverte(true)}
+            aria-label="Ouvrir la palette de commandes (Ctrl+K)"
+            className="hidden items-center gap-2 rounded-md border border-line bg-surface px-2.5 py-1.5 text-[12.5px] text-muted transition-colors hover:border-line-strong hover:text-ink-2 sm:inline-flex"
+          >
+            <Search size={14} aria-hidden="true" />
+            Rechercher…
+            <kbd className="ml-2 rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-muted">Ctrl K</kbd>
+          </button>
+          <IconButton label="Rechercher" icon={Search} onClick={() => setPaletteOuverte(true)} className="sm:hidden" />
           <ThemeToggle />
           <span className="hidden h-6 w-px bg-line sm:block" aria-hidden="true" />
           <div className="hidden items-center gap-2 sm:flex">
@@ -211,9 +272,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</main>
 
         <footer className="no-print px-4 pb-6 text-center font-mono text-[10.5px] tracking-wide text-muted/80 sm:px-6">
-          Scolango v2.0 · données servies par l’API
+          Scolango v2.0 · données servies par l’API · Ctrl K pour rechercher
         </footer>
       </div>
+
+      <CommandPalette ouverte={paletteOuverte} onFermer={() => setPaletteOuverte(false)} />
+      <Toaster />
     </div>
   );
 }
