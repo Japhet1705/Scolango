@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { modifierEcoleSchema } from '@scolango/domain';
+import { assetEcoleSchema, modifierEcoleSchema } from '@scolango/domain';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
 
@@ -101,6 +101,43 @@ export async function etablissementRoutes(app: FastifyInstance): Promise<void> {
 
     return { ecole: versEcole(ecole) };
   });
+
+  // Logo, signature et cachet officiels (images PNG / JPEG en data URL, ≤ 500 Ko)
+  app.put(
+    '/assets',
+    { preHandler: [app.requirePermission('etablissement.gerer')], bodyLimit: 1_500_000 },
+    async (request) => {
+      const auth = request.authUser!;
+      const input = parseOrThrow(assetEcoleSchema, request.body);
+      const champ =
+        input.type === 'logo' ? 'logoPath' : input.type === 'signature' ? 'signaturePath' : 'cachetPath';
+      const avant = await app.prisma.ecole.findUniqueOrThrow({
+        where: { id: auth.ecoleId },
+        select: { logoPath: true, signaturePath: true, cachetPath: true },
+      });
+      const donnees =
+        input.type === 'logo'
+          ? { logoPath: input.dataUrl }
+          : input.type === 'signature'
+            ? { signaturePath: input.dataUrl }
+            : { cachetPath: input.dataUrl };
+      const ecole = await app.prisma.ecole.update({
+        where: { id: auth.ecoleId },
+        data: donnees,
+        select: ECOLE_SELECT,
+      });
+      await journaliser(app, {
+        action: `ecole.${input.type}.modifier`,
+        entite: 'Ecole',
+        entiteId: auth.ecoleId,
+        avant: { [input.type]: avant[champ] ? 'présent' : 'absent' },
+        apres: { [input.type]: input.dataUrl ? 'présent' : 'supprimé' },
+        utilisateur: auth,
+        ip: request.ip,
+      });
+      return { ecole: versEcole(ecole) };
+    },
+  );
 }
 
 export async function anneesRoutes(app: FastifyInstance): Promise<void> {

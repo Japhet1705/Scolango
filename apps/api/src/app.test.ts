@@ -4855,3 +4855,83 @@ describe('Phase 6.5 : listes de moyennes et courbe de performance', () => {
     expect((await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classeId}/liste-moyennes/pdf`, headers: auth(eleve) })).statusCode).toBe(403);
   });
 });
+
+describe('Phase 6.5 : images officielles et performance', () => {
+  // PNG 1×1 transparent
+  const PNG_1X1 =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+  it('logo, signature et cachet : enregistrés, exposés et intégrés au bulletin PDF', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const avant = (await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) })).json() as {
+      ecole: { logoPath: string | null; signaturePath: string | null; cachetPath: string | null };
+    };
+    const champs = { logo: 'logoPath', signature: 'signaturePath', cachet: 'cachetPath' } as const;
+
+    try {
+      for (const type of ['logo', 'signature', 'cachet'] as const) {
+        const res = await app.inject({ method: 'PUT', url: '/api/etablissement/assets', headers: auth(directeur), payload: { type, dataUrl: PNG_1X1 } });
+        expect(res.statusCode, type).toBe(200);
+        expect((res.json() as { ecole: Record<string, unknown> }).ecole[champs[type]]).toBe(PNG_1X1);
+      }
+
+      const relu = (await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) })).json() as {
+        ecole: { logoPath: string | null; signaturePath: string | null; cachetPath: string | null };
+      };
+      expect(relu.ecole).toMatchObject({ logoPath: PNG_1X1, signaturePath: PNG_1X1, cachetPath: PNG_1X1 });
+
+      // Le bulletin PDF se génère toujours avec logo, signature et cachet
+      const classe = await prisma.classe.findFirstOrThrow({
+        where: { nom: '6e A', anneeScolaire: { active: true } },
+        select: { id: true },
+      });
+      const periodes = (await app.inject({ method: 'GET', url: '/api/periodes', headers: auth(directeur) })).json() as {
+        data: Array<{ id: string }>;
+      };
+      const pdf = await app.inject({
+        method: 'GET',
+        url: `/api/bulletins/classe/${classe.id}/pdf?periodeId=${periodes.data[0]!.id}`,
+        headers: auth(directeur),
+      });
+      expect(pdf.statusCode).toBe(200);
+      expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+
+      // Validation : format refusé, type inconnu, rôle non autorisé
+      expect((await app.inject({ method: 'PUT', url: '/api/etablissement/assets', headers: auth(directeur), payload: { type: 'logo', dataUrl: 'https://exemple.ci/logo.png' } })).statusCode).toBe(400);
+      expect((await app.inject({ method: 'PUT', url: '/api/etablissement/assets', headers: auth(directeur), payload: { type: 'photo', dataUrl: PNG_1X1 } })).statusCode).toBe(400);
+      const parent = await jeton('parent1@le-phare.ci');
+      expect((await app.inject({ method: 'PUT', url: '/api/etablissement/assets', headers: auth(parent), payload: { type: 'logo', dataUrl: PNG_1X1 } })).statusCode).toBe(403);
+    } finally {
+      for (const type of ['logo', 'signature', 'cachet'] as const) {
+        await app.inject({
+          method: 'PUT',
+          url: '/api/etablissement/assets',
+          headers: auth(directeur),
+          payload: { type, dataUrl: avant.ecole[champs[type]] },
+        });
+      }
+    }
+    const apres = (await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) })).json() as {
+      ecole: { logoPath: string | null; signaturePath: string | null; cachetPath: string | null };
+    };
+    expect(apres.ecole).toEqual(avant.ecole);
+  });
+
+  it('compression HTTP : les réponses volumineuses sont compressées en gzip', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaire: { active: true } },
+      select: { id: true },
+    });
+    const periodes = (await app.inject({ method: 'GET', url: '/api/periodes', headers: auth(directeur) })).json() as {
+      data: Array<{ id: string }>;
+    };
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${classe.id}?periodeId=${periodes.data[0]!.id}`,
+      headers: { ...auth(directeur), 'accept-encoding': 'gzip, deflate' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-encoding']).toBe('gzip');
+  });
+});

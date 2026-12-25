@@ -192,6 +192,21 @@ export function useModifierEcole() {
   });
 }
 
+export function useModifierAssets() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { type: 'logo' | 'signature' | 'cachet'; dataUrl: string | null }) =>
+      apiFetch<{ ecole: EtablissementInfo['ecole'] }>('/etablissement/assets', { method: 'PUT', body: payload }),
+    onSuccess: async (_data, variables) => {
+      toast(variables.dataUrl ? 'Image enregistrée.' : 'Image retirée.', 'info');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['etablissement'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
 function useMutationReferentiel<TVariables>(
   mutationFn: (variables: TVariables) => Promise<unknown>,
 ) {

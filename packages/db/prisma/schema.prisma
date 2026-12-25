@@ -408,6 +408,7 @@ model Inscription {
 
   @@unique([eleveId, anneeScolaireId])
   @@index([classeId, statut])
+  @@index([ecoleId, anneeScolaireId, statut])
 }
 
 // ─── Évaluation ─────────────────────────────────────────────────────────────
@@ -631,6 +632,8 @@ model Paiement {
   @@unique([ecoleId, recuNumero])
   @@unique([ecoleId, cleIdempotence])
   @@index([eleveId, anneeScolaireId])
+  @@index([ecoleId, anneeScolaireId, statut])
+  @@index([datePaiement])
 }
 
 // ─── Traçabilité et fichiers ───────────────────────────────────────────────

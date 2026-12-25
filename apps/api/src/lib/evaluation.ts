@@ -78,6 +78,9 @@ export interface BulletinsClasse {
     pays: string;
     telephone: string | null;
     email: string | null;
+    logoPath: string | null;
+    signaturePath: string | null;
+    cachetPath: string | null;
   };
   annee: { id: string; libelle: string };
   periode: {
@@ -137,7 +140,7 @@ export async function construireBulletinsClasse(
   const [ecole, classe, periode] = await Promise.all([
     app.prisma.ecole.findUnique({
       where: { id: ecoleId },
-      select: { id: true, nom: true, adresse: true, ville: true, pays: true, telephone: true, email: true },
+      select: { id: true, nom: true, adresse: true, ville: true, pays: true, telephone: true, email: true, logoPath: true, signaturePath: true, cachetPath: true },
     }),
     app.prisma.classe.findFirst({
       where: { id: classeId, ecoleId },

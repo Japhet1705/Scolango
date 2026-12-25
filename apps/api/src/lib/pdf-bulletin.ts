@@ -45,6 +45,17 @@ function dateFr(iso: string): string {
   return annee && mois && jour ? `${jour}/${mois}/${annee}` : iso;
 }
 
+function imageDepuisDataUrl(dataUrl: string | null | undefined): Buffer | null {
+  if (!dataUrl) return null;
+  const correspondance = /^data:image\/(png|jpeg);base64,(.+)$/.exec(dataUrl);
+  if (!correspondance) return null;
+  try {
+    return Buffer.from(correspondance[2]!, 'base64');
+  } catch {
+    return null;
+  }
+}
+
 function tronquerTexte(texte: string, maxCaracteres: number): string {
   const propre = texte.replace(/\s+/g, ' ').trim();
   return propre.length <= maxCaracteres ? propre : `${propre.slice(0, maxCaracteres - 1)}…`;
@@ -76,16 +87,28 @@ function dessinerBulletin(
   const gauche = MARGE;
 
   // ── En-tête ────────────────────────────────────────────────────────────────
-  doc.font('gras').fontSize(15).fillColor(TEXTE).text(ecole.nom, gauche, MARGE, { width: 320, lineBreak: false, height: 20, ellipsis: true });
+  const logo = imageDepuisDataUrl(ecole.logoPath);
+  let xTexte = gauche;
+  let largeurTexte = 320;
+  if (logo) {
+    try {
+      doc.image(logo, gauche, MARGE - 3, { fit: [30, 30] });
+      xTexte = gauche + 36;
+      largeurTexte = 284;
+    } catch {
+      // Image illisible : le bulletin est généré sans logo.
+    }
+  }
+  doc.font('gras').fontSize(15).fillColor(TEXTE).text(ecole.nom, xTexte, MARGE, { width: largeurTexte, lineBreak: false, height: 20, ellipsis: true });
   let yEntete = MARGE + 20;
   const coordonnees = [ecole.adresse, ecole.ville, ecole.pays].filter(Boolean).join(' · ');
   if (coordonnees) {
-    doc.font('normale').fontSize(8).fillColor(MUTED).text(coordonnees, gauche, yEntete, { width: 320, lineBreak: false, height: 11, ellipsis: true });
+    doc.font('normale').fontSize(8).fillColor(MUTED).text(coordonnees, xTexte, yEntete, { width: largeurTexte, lineBreak: false, height: 11, ellipsis: true });
     yEntete += 11;
   }
   const contacts = [ecole.telephone, ecole.email].filter(Boolean).join(' · ');
   if (contacts) {
-    doc.font('normale').fontSize(8).fillColor(MUTED).text(contacts, gauche, yEntete, { width: 320, lineBreak: false, height: 11, ellipsis: true });
+    doc.font('normale').fontSize(8).fillColor(MUTED).text(contacts, xTexte, yEntete, { width: largeurTexte, lineBreak: false, height: 11, ellipsis: true });
   }
 
   doc.font('gras').fontSize(13).fillColor(ACCENT).text('BULLETIN DE NOTES', gauche + 300, MARGE - 1, { width: DROITE - (gauche + 300), align: 'right', lineBreak: false });
@@ -227,6 +250,24 @@ function dessinerBulletin(
   doc.font('normale').fontSize(7.5).fillColor(MUTED).text('Le Professeur principal', gauche, y + 18, { width: largeurSignature, align: 'center', lineBreak: false });
   doc.moveTo(DROITE - largeurSignature, y + 14).lineTo(DROITE, y + 14).lineWidth(0.5).strokeColor(LIGNE).stroke();
   doc.text('Le Proviseur', DROITE - largeurSignature, y + 18, { width: largeurSignature, align: 'center', lineBreak: false });
+
+  // Signature du chef d'établissement et cachet officiel (si paramétrés)
+  const signature = imageDepuisDataUrl(ecole.signaturePath);
+  if (signature) {
+    try {
+      doc.image(signature, DROITE - largeurSignature / 2 - 42, y - 26, { fit: [84, 28] });
+    } catch {
+      // Image illisible : ignorée.
+    }
+  }
+  const cachet = imageDepuisDataUrl(ecole.cachetPath);
+  if (cachet) {
+    try {
+      doc.image(cachet, DROITE - largeurSignature - 54, y - 34, { fit: [52, 52] });
+    } catch {
+      // Image illisible : ignorée.
+    }
+  }
 }
 
 function ecrirePiedsDePage(doc: PDFKit.PDFDocument, bulletin: BulletinsClasse): void {

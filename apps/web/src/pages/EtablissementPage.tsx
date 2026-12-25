@@ -20,6 +20,7 @@ import {
   Th,
 } from '@/components/ui';
 import { ReferentielPanel } from '@/components/etablissement/ReferentielPanel';
+import { AssetsEcolePanel } from '@/components/etablissement/AssetsEcolePanel';
 
 function Ligne({ label, valeur }: { label: string; valeur: string }) {
   return (
@@ -243,6 +244,10 @@ export function EtablissementPage() {
             </p>
           </div>
         </Card>
+      </div>
+
+      <div className="mt-4">
+        <AssetsEcolePanel ecole={ecole} peutGerer={peutGerer} />
       </div>
 
       <div className="mt-6">

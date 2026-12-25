@@ -673,6 +673,16 @@ export type CreerSerieInput = z.infer<typeof creerSerieSchema>;
 export const modifierSerieSchema = creerSerieSchema.partial();
 export type ModifierSerieInput = z.infer<typeof modifierSerieSchema>;
 
+export const assetEcoleSchema = z.object({
+  type: z.enum(['logo', 'signature', 'cachet']),
+  dataUrl: z
+    .string()
+    .max(900_000, 'Image trop volumineuse (500 Ko maximum).')
+    .regex(/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/, 'Image PNG ou JPEG attendue.')
+    .nullable(),
+});
+export type AssetEcoleInput = z.infer<typeof assetEcoleSchema>;
+
 // ─── États financiers (P6.5) ────────────────────────────────────────────────
 
 export const etatsSousSeuilQuerySchema = z.object({
