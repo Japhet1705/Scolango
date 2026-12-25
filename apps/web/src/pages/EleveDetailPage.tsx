@@ -25,6 +25,7 @@ import {
   useReinscrireEleve,
 } from '@/lib/queries';
 import type { StatutInscription } from '@/lib/types';
+import { PerformanceCard } from '@/components/eleves/PerformanceCard';
 import {
   formatDate,
   formatDecimal,
@@ -88,6 +89,7 @@ function Meta({
 export function EleveDetailPage({ id }: { id: string }) {
   const { auth } = useAuth();
   const peutEcrire = auth.status === 'auth' && can(auth.user.role, 'eleves.ecrire');
+  const peutNotes = auth.status === 'auth' && can(auth.user.role, 'notes.lire');
   const { data, isLoading, isError, error, refetch } = useEleve(id);
   const changerStatut = useChangerStatutEleve(id);
 
@@ -470,6 +472,7 @@ export function EleveDetailPage({ id }: { id: string }) {
 
         {/* Colonne latérale */}
         <div className="space-y-4 lg:col-span-4">
+          {peutNotes ? <PerformanceCard eleveId={id} /> : null}
           <Card title="Situation financière" description="Année active, remises déduites">
             {!finance ? (
               <EmptyState title="Pas de frais définis" description="Aucun frais de scolarité n’est paramétré pour cette classe." />

@@ -4757,3 +4757,101 @@ describe('Phase 6.5 : paramétrage de l’établissement', () => {
     expect(retour.statusCode).toBe(200);
   });
 });
+
+describe('Phase 6.5 : listes de moyennes et courbe de performance', () => {
+  async function contexteBulletin(directeur: string) {
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaire: { active: true } },
+      select: { id: true },
+    });
+    const periodes = (await app.inject({ method: 'GET', url: '/api/periodes', headers: auth(directeur) })).json() as {
+      data: Array<{ id: string; nom: string }>;
+    };
+    const periode = periodes.data[0]!;
+    const bulletin = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${classe.id}?periodeId=${periode.id}`,
+      headers: auth(directeur),
+    });
+    expect(bulletin.statusCode).toBe(200);
+    const donnees = bulletin.json() as {
+      periode: { id: string };
+      eleves: Array<{ id: string; moyenneGenerale: number | null; rang: number | null }>;
+      statistiques: { moyenneClasse: number | null };
+    };
+    return { classeId: classe.id, periode, donnees };
+  }
+
+  it('courbe de performance : moyenne de l’élève par période face à la classe', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const { donnees } = await contexteBulletin(directeur);
+    const eleve = donnees.eleves.find((e) => e.moyenneGenerale !== null);
+    expect(eleve).toBeDefined();
+
+    const res = await app.inject({ method: 'GET', url: `/api/bulletins/${eleve!.id}/performance`, headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      eleve: { id: string; classe: string; nom: string; prenom: string };
+      annee: { libelle: string };
+      points: Array<{
+        periodeId: string;
+        nom: string;
+        ordre: number;
+        moyenneEleve: number | null;
+        moyenneClasse: number | null;
+        rang: number | null;
+        effectif: number;
+      }>;
+    };
+    expect(body.eleve).toMatchObject({ id: eleve!.id, classe: '6e A' });
+    expect(body.annee.libelle).toBe('2025-2026');
+    expect(body.points.length).toBeGreaterThanOrEqual(1);
+    for (const point of body.points) {
+      expect(point.nom).toBeTruthy();
+      expect(point.effectif).toBeGreaterThan(0);
+      expect(point.moyenneEleve === null || (point.moyenneEleve >= 0 && point.moyenneEleve <= 20)).toBe(true);
+      expect(point.moyenneClasse === null || (point.moyenneClasse >= 0 && point.moyenneClasse <= 20)).toBe(true);
+    }
+    const point = body.points.find((p) => p.periodeId === donnees.periode.id)!;
+    expect(point.moyenneEleve).toBe(eleve!.moyenneGenerale);
+    expect(point.moyenneClasse).toBe(donnees.statistiques.moyenneClasse);
+    expect(point.rang).toBe(eleve!.rang);
+
+    // Accès : parent d'un autre élève refusé, anonyme refusé, élève inconnu → 404
+    const autre = donnees.eleves.find((e) => e.id !== eleve!.id)!;
+    const parent = await jeton('parent1@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: `/api/bulletins/${autre.id}/performance`, headers: auth(parent) })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: `/api/bulletins/${eleve!.id}/performance` })).statusCode).toBe(401);
+    expect((await app.inject({ method: 'GET', url: '/api/bulletins/inconnu/performance', headers: auth(directeur) })).statusCode).toBe(404);
+  });
+
+  it('listes des moyennes PDF : par classe et par matière', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const { classeId, periode } = await contexteBulletin(directeur);
+
+    const liste = await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classeId}/liste-moyennes/pdf`, headers: auth(directeur) });
+    expect(liste.statusCode).toBe(200);
+    expect(liste.headers['content-type']).toContain('application/pdf');
+    expect(liste.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    expect(liste.rawPayload.length).toBeGreaterThan(2000);
+    expect(String(liste.headers['content-disposition'])).toContain('liste-moyennes-6e-a.pdf');
+
+    const parMatiere = await app.inject({
+      method: 'GET',
+      url: `/api/bulletins/classe/${classeId}/moyennes-matieres/pdf?periodeId=${periode.id}`,
+      headers: auth(directeur),
+    });
+    expect(parMatiere.statusCode).toBe(200);
+    expect(parMatiere.headers['content-type']).toContain('application/pdf');
+    expect(parMatiere.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    expect(String(parMatiere.headers['content-disposition'])).toContain('moyennes-matieres-6e-a');
+
+    // Période manquante → 400 ; classe inconnue → 404 ; rôles non pédagogiques → 403
+    expect((await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classeId}/moyennes-matieres/pdf`, headers: auth(directeur) })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/bulletins/classe/inconnue/liste-moyennes/pdf', headers: auth(directeur) })).statusCode).toBe(404);
+    const parent = await jeton('parent1@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classeId}/liste-moyennes/pdf`, headers: auth(parent) })).statusCode).toBe(403);
+    const eleve = await jeton('eleve1@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classeId}/liste-moyennes/pdf`, headers: auth(eleve) })).statusCode).toBe(403);
+  });
+});

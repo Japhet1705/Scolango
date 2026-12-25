@@ -1,11 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { can, enregistrerAppreciationSchema } from '@scolango/domain';
+import { arrondi2, can, enregistrerAppreciationSchema, mention } from '@scolango/domain';
 import { AppError, badRequest, forbidden, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
 import { construireBulletinsClasse, type EleveBulletin } from '../lib/evaluation.js';
 import { genererBulletinsPdf } from '../lib/pdf-bulletin.js';
+import { genererListeMoyennesClassePdf, genererMoyennesMatieresPdf } from '../lib/pdf-listes.js';
 
 const queryPeriodeSchema = z.object({
   periodeId: z.string().min(1, 'Période manquante.'),
@@ -195,6 +196,183 @@ export async function bulletinsRoutes(app: FastifyInstance): Promise<void> {
         .send(pdf);
     },
   );
+
+  // ─── Liste des moyennes d'une classe par période (PDF paysage) ────────────
+  app.get(
+    '/classe/:classeId/liste-moyennes/pdf',
+    { preHandler: [app.requirePermission('notes.lire'), personnelPedagogique] },
+    async (request, reply) => {
+      const auth = request.authUser!;
+      const { classeId } = parseOrThrow(z.object({ classeId: z.string().min(1) }), request.params);
+      const classe = await app.prisma.classe.findFirst({
+        where: { id: classeId, ecoleId: auth.ecoleId },
+        select: { id: true, nom: true, anneeScolaireId: true, anneeScolaire: { select: { libelle: true } } },
+      });
+      if (!classe) throw notFound('Classe introuvable.');
+      const [ecole, periodes] = await Promise.all([
+        app.prisma.ecole.findUniqueOrThrow({ where: { id: auth.ecoleId }, select: { nom: true } }),
+        app.prisma.periode.findMany({
+          where: { ecoleId: auth.ecoleId, anneeScolaireId: classe.anneeScolaireId },
+          orderBy: { ordre: 'asc' },
+          select: { id: true, nom: true, coefficient: true },
+        }),
+      ]);
+      if (periodes.length === 0) {
+        throw badRequest('AUCUNE_PERIODE', 'Aucune période définie pour cette année scolaire.');
+      }
+      const bulletins: Array<Awaited<ReturnType<typeof construireBulletinsClasse>>> = [];
+      for (const periode of periodes) {
+        bulletins.push(await construireBulletinsClasse(app, auth.ecoleId, classeId, periode.id));
+      }
+      const premier = bulletins[0]!;
+      const eleves = premier.eleves
+        .map((e) => {
+          const parPeriode = bulletins.map((b) => {
+            const trouve = b.eleves.find((x) => x.id === e.id);
+            return { periodeId: b.periode.id, moyenne: trouve?.moyenneGenerale ?? null, rang: trouve?.rang ?? null };
+          });
+          let somme = 0;
+          let poids = 0;
+          periodes.forEach((periode, index) => {
+            const moyenne = parPeriode[index]!.moyenne;
+            if (moyenne !== null) {
+              somme += moyenne * periode.coefficient;
+              poids += periode.coefficient;
+            }
+          });
+          const moyenneAnnuelle = poids > 0 ? arrondi2(somme / poids) : null;
+          return {
+            id: e.id,
+            nom: e.nom,
+            prenom: e.prenom,
+            matricule: e.matricule,
+            periodes: parPeriode,
+            moyenneAnnuelle,
+            mention: moyenneAnnuelle !== null ? mention(moyenneAnnuelle) : null,
+          };
+        })
+        .sort(
+          (a, b) =>
+            (b.moyenneAnnuelle ?? -1) - (a.moyenneAnnuelle ?? -1) ||
+            a.nom.localeCompare(b.nom, 'fr') ||
+            a.prenom.localeCompare(b.prenom, 'fr'),
+        );
+      const pdf = await genererListeMoyennesClassePdf({
+        ecoleNom: ecole.nom,
+        anneeLibelle: classe.anneeScolaire.libelle,
+        classeNom: classe.nom,
+        effectif: eleves.length,
+        periodes: periodes.map((p) => ({ id: p.id, nom: p.nom })),
+        eleves,
+      });
+      const fichier = `liste-moyennes-${nomFichier(classe.nom)}.pdf`;
+      return reply
+        .header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', `attachment; filename="${fichier}"`)
+        .header('Cache-Control', 'no-store')
+        .send(pdf);
+    },
+  );
+
+  // ─── Moyennes par matière d'une classe pour une période (PDF paysage) ─────
+  app.get(
+    '/classe/:classeId/moyennes-matieres/pdf',
+    { preHandler: [app.requirePermission('notes.lire'), personnelPedagogique] },
+    async (request, reply) => {
+      const auth = request.authUser!;
+      const { classeId } = parseOrThrow(z.object({ classeId: z.string().min(1) }), request.params);
+      const { periodeId } = parseOrThrow(queryPeriodeSchema, request.query);
+      const bulletin = await construireBulletinsClasse(app, auth.ecoleId, classeId, periodeId);
+      if (bulletin.eleves.length === 0) {
+        throw badRequest('CLASSE_VIDE', 'Aucun élève inscrit dans cette classe pour cette année.');
+      }
+      const pdf = await genererMoyennesMatieresPdf({
+        ecoleNom: bulletin.ecole.nom,
+        anneeLibelle: bulletin.annee.libelle,
+        classeNom: bulletin.classe.nom,
+        periodeNom: bulletin.periode.nom,
+        matieres: bulletin.matieres.map((m) => ({ code: m.code, nom: m.nom, coefficient: m.coefficient })),
+        eleves: bulletin.eleves.map((e) => ({
+          nom: e.nom,
+          prenom: e.prenom,
+          matricule: e.matricule,
+          moyennes: bulletin.matieres.map(
+            (m) => e.matieres.find((x) => x.classeMatiereId === m.classeMatiereId)?.moyenne ?? null,
+          ),
+          moyenneGenerale: e.moyenneGenerale,
+          rang: e.rang,
+        })),
+      });
+      const fichier = `moyennes-matieres-${nomFichier(bulletin.classe.nom)}-${nomFichier(bulletin.periode.nom)}.pdf`;
+      return reply
+        .header('Content-Type', 'application/pdf')
+        .header('Content-Disposition', `attachment; filename="${fichier}"`)
+        .header('Cache-Control', 'no-store')
+        .send(pdf);
+    },
+  );
+
+  // ─── Courbe de performance d'un élève : moyenne par période vs classe ─────
+  app.get('/:eleveId/performance', { preHandler: [app.requirePermission('notes.lire')] }, async (request) => {
+    const auth = request.authUser!;
+    const { eleveId } = parseOrThrow(z.object({ eleveId: z.string().min(1) }), request.params);
+    await verifierAccesEleve(app, auth, eleveId);
+    const annee = await app.prisma.anneeScolaire.findFirst({
+      where: { ecoleId: auth.ecoleId, active: true },
+      select: { id: true, libelle: true },
+    });
+    if (!annee) throw notFound('Aucune année scolaire active.');
+    const eleve = await app.prisma.eleve.findFirst({
+      where: { id: eleveId, ecoleId: auth.ecoleId },
+      select: {
+        id: true,
+        nom: true,
+        prenom: true,
+        matricule: true,
+        inscriptions: {
+          where: { anneeScolaireId: annee.id },
+          orderBy: { dateEntree: 'desc' },
+          take: 1,
+          select: { classeId: true, classe: { select: { nom: true } } },
+        },
+      },
+    });
+    if (!eleve) throw notFound('Élève introuvable.');
+    const inscription = eleve.inscriptions[0];
+    if (!inscription) throw notFound('Cet élève n’a pas d’inscription sur l’année active.');
+    const periodes = await app.prisma.periode.findMany({
+      where: { ecoleId: auth.ecoleId, anneeScolaireId: annee.id },
+      orderBy: { ordre: 'asc' },
+      select: { id: true, nom: true, ordre: true, type: true },
+    });
+    const points = [];
+    for (const periode of periodes) {
+      const bulletin = await construireBulletinsClasse(app, auth.ecoleId, inscription.classeId, periode.id);
+      const cible = bulletin.eleves.find((e) => e.id === eleveId);
+      points.push({
+        periodeId: periode.id,
+        nom: periode.nom,
+        ordre: periode.ordre,
+        type: periode.type,
+        moyenneEleve: cible?.moyenneGenerale ?? null,
+        moyenneClasse: bulletin.statistiques.moyenneClasse,
+        rang: cible?.rang ?? null,
+        effectif: bulletin.classe.effectif,
+        mention: cible?.mention ?? null,
+      });
+    }
+    return {
+      eleve: {
+        id: eleve.id,
+        nom: eleve.nom,
+        prenom: eleve.prenom,
+        matricule: eleve.matricule,
+        classe: inscription.classe.nom,
+      },
+      annee,
+      points,
+    };
+  });
 
   // ─── Bulletin d'un élève (JSON) ────────────────────────────────────────────
   app.get('/:eleveId', { preHandler: [app.requirePermission('notes.lire')] }, async (request) => {

@@ -55,6 +55,7 @@ import type {
   ClotureResultat,
   InscriptionOptionAnnee,
   StatistiquesPilotage,
+  PerformanceEleveResponse,
   SousSeuilResponse,
   EtatInscriptionsResponse,
   BilanParCycleResponse,
@@ -1229,6 +1230,17 @@ export function useCaisse(date: string) {
     queryKey: ['finance', 'etats', 'caisse', date],
     queryFn: () => apiFetch<CaisseResponse>(`/finance/etats/caisse?date=${encodeURIComponent(date)}`),
     placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+// ─── Courbe de performance d'un élève (P6.5 — lot 2) ────────────────────────
+
+export function usePerformanceEleve(eleveId: string | null) {
+  return useQuery({
+    queryKey: ['bulletins', 'performance', eleveId],
+    queryFn: () => apiFetch<PerformanceEleveResponse>(`/bulletins/${encodeURIComponent(eleveId ?? '')}/performance`),
+    enabled: Boolean(eleveId),
     retry: false,
   });
 }

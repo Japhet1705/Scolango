@@ -77,6 +77,38 @@ export function BulletinsPanel({
     }
   }
 
+  async function telechargerListeMoyennes() {
+    if (!classe) return;
+    setErreurPdf(null);
+    setPdfEnCours('liste');
+    try {
+      await telechargerFichier(
+        `/bulletins/classe/${encodeURIComponent(classe.id)}/liste-moyennes/pdf`,
+        'liste-moyennes.pdf',
+      );
+    } catch (err) {
+      setErreurPdf(err instanceof ApiError ? err.message : 'Téléchargement impossible. Réessayez.');
+    } finally {
+      setPdfEnCours(null);
+    }
+  }
+
+  async function telechargerMoyennesMatieres() {
+    if (!classe || !periode) return;
+    setErreurPdf(null);
+    setPdfEnCours('matieres');
+    try {
+      await telechargerFichier(
+        `/bulletins/classe/${encodeURIComponent(classe.id)}/moyennes-matieres/pdf?periodeId=${encodeURIComponent(periode.id)}`,
+        'moyennes-matieres.pdf',
+      );
+    } catch (err) {
+      setErreurPdf(err instanceof ApiError ? err.message : 'Téléchargement impossible. Réessayez.');
+    } finally {
+      setPdfEnCours(null);
+    }
+  }
+
   async function telechargerEleve(eleveId: string) {
     if (!periode) return;
     setErreurPdf(null);
@@ -154,6 +186,24 @@ export function BulletinsPanel({
             onClick={() => void telechargerLot()}
           >
             Tous les bulletins (PDF)
+          </Button>
+          <Button
+            variant="secondary"
+            icon={FileDown}
+            loading={pdfEnCours === 'liste'}
+            disabled={!data || data.eleves.length === 0 || pdfEnCours !== null}
+            onClick={() => void telechargerListeMoyennes()}
+          >
+            Liste des moyennes (PDF)
+          </Button>
+          <Button
+            variant="secondary"
+            icon={FileDown}
+            loading={pdfEnCours === 'matieres'}
+            disabled={!data || data.eleves.length === 0 || pdfEnCours !== null}
+            onClick={() => void telechargerMoyennesMatieres()}
+          >
+            Moyennes par matière (PDF)
           </Button>
         </div>
         {erreurPdf ? (

@@ -1278,4 +1278,20 @@ export interface CaisseResponse {
   }>;
 }
 
+export interface PerformanceEleveResponse {
+  eleve: { id: string; nom: string; prenom: string; matricule: string; classe: string };
+  annee: { id: string; libelle: string };
+  points: Array<{
+    periodeId: string;
+    nom: string;
+    ordre: number;
+    type: TypePeriode;
+    moyenneEleve: number | null;
+    moyenneClasse: number | null;
+    rang: number | null;
+    effectif: number;
+    mention: string | null;
+  }>;
+}
+
 export type { Permission, Role, TypeNote };
