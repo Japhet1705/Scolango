@@ -116,10 +116,21 @@ function moyenneArithmetique(valeurs: readonly number[]): number {
   return somme / valeurs.length;
 }
 
+export interface PoidsMoyenne {
+  /** Poids de la moyenne des devoirs (défaut 1). */
+  poidsDevoirs: number;
+  /** Poids de la moyenne des compositions (défaut 2). */
+  poidsCompositions: number;
+}
+
+export const POIDS_MOYENNE_DEFAUT: PoidsMoyenne = { poidsDevoirs: 1, poidsCompositions: 2 };
+
 /**
  * Moyenne d'une matière.
  *
- * Formule par défaut : (moyenne des devoirs + 2 × moyenne des compositions) / 3.
+ * Formule par défaut : (moyenne des devoirs + 2 × moyenne des compositions) / 3,
+ * soit la moyenne pondérée des deux blocs (poids par défaut 1 et 2, réglables
+ * par établissement via `parametres.notation`).
  * - devoirs : interro1, interro2, devoir
  * - compositions : composition, examen
  * Sans composition, la moyenne des devoirs s'applique.
@@ -127,7 +138,10 @@ function moyenneArithmetique(valeurs: readonly number[]): number {
  * Sans aucune note valide, la fonction renvoie `null` : la matière est alors
  * exclue de la moyenne générale (elle ne compte jamais 0).
  */
-export function calculerMoyenneMatiere(notes: readonly NoteBrute[]): MoyenneMatiereResultat | null {
+export function calculerMoyenneMatiere(
+  notes: readonly NoteBrute[],
+  poids: PoidsMoyenne = POIDS_MOYENNE_DEFAUT,
+): MoyenneMatiereResultat | null {
   const valides = notes.filter((n) => estNoteValide(n.valeur));
   if (valides.length === 0) return null;
 
@@ -144,7 +158,14 @@ export function calculerMoyenneMatiere(notes: readonly NoteBrute[]): MoyenneMati
 
   let moyenne: number;
   if (moyenneDevoirs !== null && moyenneCompositions !== null) {
-    moyenne = arrondi2((moyenneDevoirs + 2 * moyenneCompositions) / 3);
+    const poidsDevoirs = Number.isFinite(poids.poidsDevoirs) && poids.poidsDevoirs > 0 ? poids.poidsDevoirs : POIDS_MOYENNE_DEFAUT.poidsDevoirs;
+    const poidsCompositions =
+      Number.isFinite(poids.poidsCompositions) && poids.poidsCompositions > 0
+        ? poids.poidsCompositions
+        : POIDS_MOYENNE_DEFAUT.poidsCompositions;
+    moyenne = arrondi2(
+      (poidsDevoirs * moyenneDevoirs + poidsCompositions * moyenneCompositions) / (poidsDevoirs + poidsCompositions),
+    );
   } else if (moyenneCompositions !== null) {
     moyenne = moyenneCompositions;
   } else {
@@ -166,6 +187,7 @@ export function calculerMoyenneMatiere(notes: readonly NoteBrute[]): MoyenneMati
  */
 export function calculerMoyenneGenerale(
   matieres: readonly MatiereNotes[],
+  poids: PoidsMoyenne = POIDS_MOYENNE_DEFAUT,
 ): MoyenneGeneraleResultat {
   const details: DetailMatiere[] = [];
   let totalCoef = 0;
@@ -173,7 +195,7 @@ export function calculerMoyenneGenerale(
 
   for (const matiere of matieres) {
     if (!Number.isFinite(matiere.coefficient) || matiere.coefficient <= 0) continue;
-    const resultat = calculerMoyenneMatiere(matiere.notes);
+    const resultat = calculerMoyenneMatiere(matiere.notes, poids);
     if (resultat === null) continue;
 
     const points = resultat.moyenne * matiere.coefficient;

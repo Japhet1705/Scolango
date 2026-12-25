@@ -5,6 +5,7 @@ import {
   type MatiereNotes,
   type NoteBrute,
 } from '@scolango/domain';
+import { chargerParametresEcole } from '../lib/parametres.js';
 
 interface CompteurFrais {
   montantInscription: number;
@@ -15,6 +16,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', { preHandler: [app.requirePermission('dashboard.lire')] }, async (request) => {
     const auth = request.authUser!;
     const ecoleId = auth.ecoleId;
+    const parametres = await chargerParametresEcole(app, ecoleId);
 
     const [ecole, anneeActive] = await Promise.all([
       app.prisma.ecole.findUniqueOrThrow({
@@ -225,7 +227,7 @@ export async function dashboardRoutes(app: FastifyInstance): Promise<void> {
         for (const [matiereId, groupe] of parMatiere.entries()) {
           matieres.push({ matiereId, coefficient: groupe.coefficient, notes: groupe.notes });
         }
-        const resultat = calculerMoyenneGenerale(matieres);
+        const resultat = calculerMoyenneGenerale(matieres, parametres.notation);
         if (resultat.moyenne !== null) {
           somme += resultat.moyenne;
           effectif += 1;

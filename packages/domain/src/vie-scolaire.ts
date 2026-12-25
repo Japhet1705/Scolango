@@ -48,15 +48,30 @@ export function jourSemaine(iso: string): number {
   return jour === 0 ? 7 : jour;
 }
 
-/** Nombre de jours de classe (lundi → samedi, bornes incluses) entre deux dates. */
-export function nombreJoursOuvres(du: string, au: string): number {
+/**
+ * Nombre de jours de classe (bornes incluses) entre deux dates.
+ * Par défaut lundi → samedi sans jour férié ; `jours` (1 = lundi … 7 = dimanche)
+ * et `feries` (dates « AAAA-MM-JJ ») permettent de suivre les paramètres de
+ * l'établissement.
+ */
+export function nombreJoursOuvres(
+  du: string,
+  au: string,
+  jours: readonly number[] = JOURS_SEMAINE,
+  feries: readonly string[] = [],
+): number {
   const debut = versUtc(du);
   const fin = versUtc(au);
   if (Number.isNaN(debut.getTime()) || Number.isNaN(fin.getTime()) || fin < debut) return 0;
+  const joursClasse = new Set(jours);
+  const joursFeries = new Set(feries);
   let total = 0;
   for (const curseur = new Date(debut); curseur <= fin; curseur.setUTCDate(curseur.getUTCDate() + 1)) {
+    const dateIsoJour = curseur.toISOString().slice(0, 10);
+    if (joursFeries.has(dateIsoJour)) continue;
     const jour = curseur.getUTCDay();
-    if (jour >= 1 && jour <= 6) total += 1;
+    const jourIso = jour === 0 ? 7 : jour;
+    if (joursClasse.has(jourIso)) total += 1;
   }
   return total;
 }

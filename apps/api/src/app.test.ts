@@ -4935,3 +4935,180 @@ describe('Phase 6.5 : images officielles et performance', () => {
     expect(res.headers['content-encoding']).toBe('gzip');
   });
 });
+
+describe('Phase 6.5 : paramètres de l’établissement', () => {
+  interface ParametresTest {
+    mentions: { tb: number; b: number; ab: number; passable: number };
+    decisions: { admis: number; passageConditionnel: number; redouble: number };
+    joursClasse: number[];
+    feries: string[];
+    prefixes: { matricule: string; recu: string };
+    notation: { poidsDevoirs: number; poidsCompositions: number };
+  }
+
+  async function lireParametres(directeur: string): Promise<ParametresTest> {
+    const res = await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    return (res.json() as { ecole: { parametres: ParametresTest } }).ecole.parametres;
+  }
+
+  it('lecture, réglage, validation et droits des paramètres de l’établissement', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const avant = await lireParametres(directeur);
+
+    // Valeurs par défaut exposées par l'API (école sans paramètres enregistrés)
+    expect(avant.mentions).toEqual({ tb: 16, b: 14, ab: 12, passable: 10 });
+    expect(avant.decisions).toEqual({ admis: 10, passageConditionnel: 8, redouble: 7 });
+    expect(avant.joursClasse).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(avant.prefixes).toEqual({ matricule: 'MAT', recu: 'REC' });
+    expect(avant.notation).toEqual({ poidsDevoirs: 1, poidsCompositions: 2 });
+
+    const personnalises = {
+      mentions: { tb: 18, b: 15, ab: 12, passable: 11 },
+      decisions: { admis: 12, passageConditionnel: 9, redouble: 6 },
+      joursClasse: [5, 1, 2, 3, 4],
+      feries: ['2026-12-25', '2026-05-01'],
+      prefixes: { matricule: 'elv', recu: 'quit' },
+      notation: { poidsDevoirs: 2, poidsCompositions: 1 },
+    };
+
+    // Validation (avant toute écriture)
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...personnalises, mentions: { tb: 12, b: 14, ab: 12, passable: 10 } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...personnalises, decisions: { admis: 8, passageConditionnel: 10, redouble: 7 } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...personnalises, joursClasse: [] } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...personnalises, feries: ['25/12/2026'] } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...personnalises, prefixes: { matricule: 'X-1', recu: 'REC' } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...personnalises, notation: { poidsDevoirs: 0, poidsCompositions: 1 } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { mentions: personnalises.mentions } })).statusCode).toBe(400);
+
+    // Droits
+    for (const email of ['parent1@le-phare.ci', 'prof.maths@le-phare.ci', 'comptable@le-phare.ci', 'secretaire@le-phare.ci']) {
+      const token = await jeton(email);
+      const refus = await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(token), payload: personnalises });
+      expect(refus.statusCode, email).toBe(403);
+    }
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', payload: personnalises })).statusCode).toBe(401);
+
+    // Écriture + relecture (normalisée : préfixes en majuscules, jours et fériés triés)
+    try {
+      const put = await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: personnalises });
+      expect(put.statusCode).toBe(200);
+      const attendu: ParametresTest = {
+        ...personnalises,
+        joursClasse: [1, 2, 3, 4, 5],
+        feries: ['2026-05-01', '2026-12-25'],
+        prefixes: { matricule: 'ELV', recu: 'QUIT' },
+      };
+      expect((put.json() as { ecole: { parametres: ParametresTest } }).ecole.parametres).toEqual(attendu);
+      expect(await lireParametres(directeur)).toEqual(attendu);
+
+      const journal = await prisma.journalAudit.findFirst({
+        where: { action: 'ecole.parametres.modifier' },
+        orderBy: { createdAt: 'desc' },
+        select: { entite: true, entiteId: true },
+      });
+      expect(journal).toMatchObject({ entite: 'Ecole' });
+    } finally {
+      const retour = await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: avant });
+      expect(retour.statusCode).toBe(200);
+    }
+    expect(await lireParametres(directeur)).toEqual(avant);
+  });
+
+  it('les paramètres pilotent le matricule, la mention, les décisions de clôture et la formule de moyenne', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const base = await lireParametres(directeur);
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaire: { active: true } },
+      select: { id: true },
+    });
+    const anneeActive = await prisma.anneeScolaire.findFirstOrThrow({ where: { active: true }, select: { id: true } });
+    const periodes = ((await app.inject({ method: 'GET', url: '/api/periodes', headers: auth(directeur) })).json() as {
+      data: Array<{ id: string }>;
+    }).data;
+    expect(periodes.length).toBeGreaterThan(0);
+
+    let eleveCree: string | null = null;
+    try {
+      const personnalises: ParametresTest = {
+        ...base,
+        mentions: { tb: 9, b: 8, ab: 7, passable: 6 },
+        decisions: { admis: 19, passageConditionnel: 18, redouble: 17 },
+        prefixes: { matricule: 'ELV', recu: base.prefixes.recu },
+        notation: { poidsDevoirs: 1, poidsCompositions: 1 },
+      };
+      const put = await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: personnalises });
+      expect(put.statusCode).toBe(200);
+
+      // 1) Matricule préfixé par l'établissement
+      const creation = await app.inject({
+        method: 'POST',
+        url: '/api/eleves',
+        headers: auth(directeur),
+        payload: {
+          nom: 'Testparam',
+          prenom: 'Awa',
+          sexe: 'F',
+          dateNaissance: '2013-06-15',
+          tuteur: { nom: 'Testparam', prenom: 'Koffi', lien: 'Père', telephone: '+225 07 00 00 00 01' },
+          inscription: { classeId: classe.id, anneeScolaireId: anneeActive.id },
+        },
+      });
+      expect(creation.statusCode).toBe(201);
+      const cree = creation.json() as { id: string; matricule: string };
+      eleveCree = cree.id;
+      expect(cree.matricule).toMatch(/^ELV-25-\d{4}$/);
+
+      // 2) Bulletin : mentions selon le barème personnalisé, moyennes recalculées avec les poids 1 / 1
+      const bulletin = await app.inject({
+        method: 'GET',
+        url: `/api/bulletins/classe/${classe.id}?periodeId=${periodes[0]!.id}`,
+        headers: auth(directeur),
+      });
+      expect(bulletin.statusCode).toBe(200);
+      const donnees = bulletin.json() as {
+        eleves: Array<{
+          moyenneGenerale: number | null;
+          mention: string | null;
+          matieres: Array<{ moyenneDevoirs: number | null; moyenneCompositions: number | null; moyenne: number | null }>;
+        }>;
+      };
+      const evalues = donnees.eleves.filter((e) => e.moyenneGenerale !== null);
+      expect(evalues.length).toBeGreaterThan(0);
+      for (const eleve of evalues) {
+        const moyenne = eleve.moyenneGenerale!;
+        const attendue =
+          moyenne >= 9 ? 'Très Bien' : moyenne >= 8 ? 'Bien' : moyenne >= 7 ? 'Assez Bien' : moyenne >= 6 ? 'Passable' : 'Insuffisant';
+        expect(eleve.mention).toBe(attendue);
+      }
+      const deuxBlocs = donnees.eleves
+        .flatMap((e) => e.matieres)
+        .filter((m) => m.moyenneDevoirs !== null && m.moyenneCompositions !== null && m.moyenne !== null);
+      expect(deuxBlocs.length).toBeGreaterThan(0);
+      for (const matiere of deuxBlocs) {
+        const attendue = Math.round(((matiere.moyenneDevoirs! + matiere.moyenneCompositions!) / 2 + Number.EPSILON) * 100) / 100;
+        expect(matiere.moyenne).toBe(attendue);
+      }
+
+      // 3) Aperçu de clôture : décisions proposées selon les seuils personnalisés (19 / 18 / 17)
+      const apercu = await app.inject({ method: 'GET', url: '/api/pilotage/cloture/apercu', headers: auth(directeur) });
+      expect(apercu.statusCode).toBe(200);
+      const lignes = (apercu.json() as {
+        eleves: Array<{ moyenneAnnuelle: number | null; decisionProposee: string | null }>;
+      }).eleves;
+      expect(lignes.length).toBeGreaterThan(0);
+      for (const ligne of lignes) {
+        if (ligne.moyenneAnnuelle === null) {
+          expect(ligne.decisionProposee).toBeNull();
+          continue;
+        }
+        const m = ligne.moyenneAnnuelle;
+        const attendue = m >= 19 ? 'admis' : m >= 18 ? 'passage_conditionnel' : m >= 17 ? 'redouble' : 'exclusion';
+        expect(ligne.decisionProposee, `moyenne ${m}`).toBe(attendue);
+      }
+    } finally {
+      await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: base });
+      if (eleveCree) await supprimerEleveTest(eleveCree);
+    }
+  });
+});

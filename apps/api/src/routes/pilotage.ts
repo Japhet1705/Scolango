@@ -16,6 +16,7 @@ import {
   decalerDateUnAn,
   decisionFinAnnee,
   joursAbsenceDistincts,
+  lireParametres,
   montantDu,
   montantFacture,
   nombreJoursOuvres,
@@ -32,10 +33,12 @@ import {
   type MatiereNotes,
   type NoteBrute,
   type PeriodeMoyenne,
+  type PoidsMoyenne,
   type StatutPresence,
 } from '@scolango/domain';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
+import { chargerParametresEcole } from '../lib/parametres.js';
 
 const dateOu = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
 const isoDe = (date: Date): string => date.toISOString().slice(0, 10);
@@ -76,6 +79,7 @@ function calculerMoyennes(
     valeur: unknown;
     classeMatiere: { id: string; coefficient: number };
   }>,
+  poids: PoidsMoyenne,
 ) {
   const notesParPeriode = new Map<string, Map<string, GroupeNotes>>(); // periodeId → eleveId → classeMatiere
   for (const note of notes) {
@@ -105,7 +109,7 @@ function calculerMoyennes(
         for (const [matiereId, groupe] of parMatiere) {
           matieres.push({ matiereId, coefficient: groupe.coefficient, notes: groupe.notes });
         }
-        const moyenne = calculerMoyenneGenerale(matieres).moyenne;
+        const moyenne = calculerMoyenneGenerale(matieres, poids).moyenne;
         if (moyenne !== null) resultats.set(eleveId, moyenne);
       }
     }
@@ -132,6 +136,7 @@ function calculerMoyennes(
 
 async function chargerStatistiques(app: FastifyInstance, ecoleId: string, annee: AnneeStats) {
   const anneeId = annee.id;
+  const parametres = await chargerParametresEcole(app, ecoleId);
   const [classes, inscriptions, periodes, notes, frais, remises, paiements, presences, discipline] =
     await Promise.all([
       app.prisma.classe.findMany({
@@ -214,7 +219,7 @@ async function chargerStatistiques(app: FastifyInstance, ecoleId: string, annee:
 
   // ── Réussite ──────────────────────────────────────────────────────────────
   const notesDesInscrits = notes.filter((n) => eleveClasse.has(n.eleveId));
-  const { moyenneParPeriode, moyenneAnnuelle } = calculerMoyennes(periodes, inscriptions, notesDesInscrits);
+  const { moyenneParPeriode, moyenneAnnuelle } = calculerMoyennes(periodes, inscriptions, notesDesInscrits, parametres.notation);
 
   const reussiteParPeriode = periodes.map((periode) => {
     const parEleve = moyenneParPeriode.get(periode.id) ?? new Map<string, number>();
@@ -318,7 +323,10 @@ async function chargerStatistiques(app: FastifyInstance, ecoleId: string, annee:
     .filter((p) => eleveClasse.has(p.eleveId))
     .map((p) => ({ eleveId: p.eleveId, statut: p.statut as StatutPresence, justifie: p.justifie, date: isoDe(p.date) }));
   const finPeriode = isoDe(annee.dateFin) < aujourdHui() ? isoDe(annee.dateFin) : aujourdHui();
-  const joursOuvres = finPeriode >= isoDe(annee.dateDebut) ? nombreJoursOuvres(isoDe(annee.dateDebut), finPeriode) : 0;
+  const joursOuvres =
+    finPeriode >= isoDe(annee.dateDebut)
+      ? nombreJoursOuvres(isoDe(annee.dateDebut), finPeriode, parametres.joursClasse, parametres.feries)
+      : 0;
   const totalAssiduite = compterAssiduite(evenements);
   const assiduite = {
     joursOuvres,
@@ -456,6 +464,7 @@ async function chargerStatistiques(app: FastifyInstance, ecoleId: string, annee:
 // ─── Clôture : préparation ──────────────────────────────────────────────────
 
 async function chargerApercuCloture(app: FastifyInstance, ecoleId: string, annee: AnneeStats) {
+  const parametres = await chargerParametresEcole(app, ecoleId);
   const [classes, inscriptions, periodes, notes] = await Promise.all([
     app.prisma.classe.findMany({
       where: { ecoleId, anneeScolaireId: annee.id },
@@ -494,7 +503,7 @@ async function chargerApercuCloture(app: FastifyInstance, ecoleId: string, annee
     }),
   ]);
 
-  const { moyenneAnnuelle } = calculerMoyennes(periodes, inscriptions, notes);
+  const { moyenneAnnuelle } = calculerMoyennes(periodes, inscriptions, notes, parametres.notation);
   const refs: ClasseRef[] = classes.map((c) => ({
     id: c.id,
     nom: c.nom,
@@ -508,7 +517,7 @@ async function chargerApercuCloture(app: FastifyInstance, ecoleId: string, annee
     .map((ins) => {
       const ref = refsParId.get(ins.classeId)!;
       const moyenne = moyenneAnnuelle.get(ins.eleveId) ?? null;
-      const decisionProposee = decisionFinAnnee(moyenne);
+      const decisionProposee = decisionFinAnnee(moyenne, parametres.decisions);
       const suivante = classeSuivanteProposee(ref, refs);
       const proposition = propositionReinscription(decisionProposee, ins.classeId, suivante?.id ?? null);
       return {

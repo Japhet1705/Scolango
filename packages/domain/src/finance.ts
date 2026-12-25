@@ -84,16 +84,22 @@ export function tauxRecouvrement(facture: number, encaisse: number): number {
   return Math.round(Math.max(0, Math.min(100, taux)) * 10) / 10;
 }
 
-/** Matricule lisible : `MAT-26-0001` (deux derniers chiffres de l'année de début). */
-export function formatMatricule(anneeDebut: number, sequence: number): string {
-  const suffixe = String(Math.abs(Math.trunc(anneeDebut)) % 100).padStart(2, '0');
-  return `MAT-${suffixe}-${String(Math.max(1, Math.trunc(sequence))).padStart(4, '0')}`;
+/** Préfixe de numérotation normalisé (majuscules, 1 à 8 lettres/chiffres) ou défaut. */
+function normaliserPrefixe(prefixe: string | undefined, defaut: string): string {
+  const propre = (prefixe ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  return propre.length > 0 ? propre : defaut;
 }
 
-/** Numéro de reçu : `REC-2026-00001`. */
-export function formatRecu(annee: number, sequence: number): string {
+/** Matricule lisible : `MAT-26-0001` par défaut (préfixe réglable par établissement). */
+export function formatMatricule(anneeDebut: number, sequence: number, prefixe = 'MAT'): string {
+  const suffixe = String(Math.abs(Math.trunc(anneeDebut)) % 100).padStart(2, '0');
+  return `${normaliserPrefixe(prefixe, 'MAT')}-${suffixe}-${String(Math.max(1, Math.trunc(sequence))).padStart(4, '0')}`;
+}
+
+/** Numéro de reçu : `REC-2026-00001` par défaut (préfixe réglable par établissement). */
+export function formatRecu(annee: number, sequence: number, prefixe = 'REC'): string {
   const anneeStr = String(Math.trunc(annee)).padStart(4, '0');
-  return `REC-${anneeStr}-${String(Math.max(1, Math.trunc(sequence))).padStart(5, '0')}`;
+  return `${normaliserPrefixe(prefixe, 'REC')}-${anneeStr}-${String(Math.max(1, Math.trunc(sequence))).padStart(5, '0')}`;
 }
 
 // ─── Libellés et statuts d'encaissement ─────────────────────────────────────

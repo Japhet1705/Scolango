@@ -212,6 +212,15 @@ export interface JournalPage {
   pagination: { page: number; pageSize: number; total: number; totalPages: number };
 }
 
+export interface ParametresEcole {
+  mentions: { tb: number; b: number; ab: number; passable: number };
+  decisions: { admis: number; passageConditionnel: number; redouble: number };
+  joursClasse: number[];
+  feries: string[];
+  prefixes: { matricule: string; recu: string };
+  notation: { poidsDevoirs: number; poidsCompositions: number };
+}
+
 export interface EtablissementInfo {
   ecole: {
     id: string;
@@ -227,6 +236,7 @@ export interface EtablissementInfo {
     logoPath: string | null;
     signaturePath: string | null;
     cachetPath: string | null;
+    parametres: ParametresEcole;
   };
   annees: Array<{
     id: string;

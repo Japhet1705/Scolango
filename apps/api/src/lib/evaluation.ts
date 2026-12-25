@@ -11,8 +11,10 @@ import {
   calculerMoyenneGenerale,
   calculerMoyenneMatiere,
   calculerRang,
+  lireParametres,
   mention,
   NOTE_TYPES,
+  seuilsMentions,
   type TypeNote,
 } from '@scolango/domain';
 import { badRequest, notFound } from './errors.js';
@@ -140,7 +142,7 @@ export async function construireBulletinsClasse(
   const [ecole, classe, periode] = await Promise.all([
     app.prisma.ecole.findUnique({
       where: { id: ecoleId },
-      select: { id: true, nom: true, adresse: true, ville: true, pays: true, telephone: true, email: true, logoPath: true, signaturePath: true, cachetPath: true },
+      select: { id: true, nom: true, adresse: true, ville: true, pays: true, telephone: true, email: true, logoPath: true, signaturePath: true, cachetPath: true, parametres: true },
     }),
     app.prisma.classe.findFirst({
       where: { id: classeId, ecoleId },
@@ -175,6 +177,10 @@ export async function construireBulletinsClasse(
   if (periode.anneeScolaireId !== classe.anneeScolaireId) {
     throw badRequest('PERIODE_HORS_ANNEE', 'Cette période n’appartient pas à l’année scolaire de la classe.');
   }
+
+  // Paramètres de l'établissement : barème des mentions et pondération de la moyenne
+  const parametres = lireParametres(ecole.parametres);
+  const seuilsMentionsEcole = seuilsMentions(parametres);
 
   const [classeMatieres, inscriptions, appreciations, presences] = await Promise.all([
     app.prisma.classeMatiere.findMany({
@@ -294,10 +300,11 @@ export async function construireBulletinsClasse(
     const matieres: MatiereBulletin[] = classeMatieres.map((cm) => {
       const notesMatiere = notesParCle.get(`${inscription.eleve.id}|${cm.id}`) ?? [];
       const brutes = notesMatiere.map((n) => ({ type: n.type, valeur: n.valeur }));
-      const resultat = calculerMoyenneMatiere(brutes);
-      const detail = calculerMoyenneGenerale([
-        { matiereId: cm.id, coefficient: cm.coefficient, notes: brutes },
-      ]);
+      const resultat = calculerMoyenneMatiere(brutes, parametres.notation);
+      const detail = calculerMoyenneGenerale(
+        [{ matiereId: cm.id, coefficient: cm.coefficient, notes: brutes }],
+        parametres.notation,
+      );
       return {
         classeMatiereId: cm.id,
         matiereId: cm.matiere.id,
@@ -322,6 +329,7 @@ export async function construireBulletinsClasse(
         coefficient: m.coefficient,
         notes: m.notes.map((n) => ({ type: n.type, valeur: n.valeur })),
       })),
+      parametres.notation,
     );
 
     return {
@@ -369,7 +377,7 @@ export async function construireBulletinsClasse(
       rang: rangs.get(eleve.id) ?? null,
       effectifClasse: effectifActif,
       effectifEvalues: evalues.length,
-      mention: calcule.moyenneGenerale !== null ? mention(calcule.moyenneGenerale) : null,
+      mention: calcule.moyenneGenerale !== null ? mention(calcule.moyenneGenerale, seuilsMentionsEcole) : null,
       appreciationGenerale: appreciationGenerale.get(eleve.id) ?? null,
       absences: absencesParEleve.get(eleve.id) ?? { total: 0, justifiees: 0, retards: 0 },
     };

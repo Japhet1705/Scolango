@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { arrondi2, can, enregistrerAppreciationSchema, mention } from '@scolango/domain';
+import { arrondi2, can, enregistrerAppreciationSchema, lireParametres, mention, seuilsMentions } from '@scolango/domain';
 import { AppError, badRequest, forbidden, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
@@ -210,7 +210,7 @@ export async function bulletinsRoutes(app: FastifyInstance): Promise<void> {
       });
       if (!classe) throw notFound('Classe introuvable.');
       const [ecole, periodes] = await Promise.all([
-        app.prisma.ecole.findUniqueOrThrow({ where: { id: auth.ecoleId }, select: { nom: true } }),
+        app.prisma.ecole.findUniqueOrThrow({ where: { id: auth.ecoleId }, select: { nom: true, parametres: true } }),
         app.prisma.periode.findMany({
           where: { ecoleId: auth.ecoleId, anneeScolaireId: classe.anneeScolaireId },
           orderBy: { ordre: 'asc' },
@@ -225,6 +225,7 @@ export async function bulletinsRoutes(app: FastifyInstance): Promise<void> {
         bulletins.push(await construireBulletinsClasse(app, auth.ecoleId, classeId, periode.id));
       }
       const premier = bulletins[0]!;
+      const seuils = seuilsMentions(lireParametres(ecole.parametres));
       const eleves = premier.eleves
         .map((e) => {
           const parPeriode = bulletins.map((b) => {
@@ -248,7 +249,7 @@ export async function bulletinsRoutes(app: FastifyInstance): Promise<void> {
             matricule: e.matricule,
             periodes: parPeriode,
             moyenneAnnuelle,
-            mention: moyenneAnnuelle !== null ? mention(moyenneAnnuelle) : null,
+            mention: moyenneAnnuelle !== null ? mention(moyenneAnnuelle, seuils) : null,
           };
         })
         .sort(

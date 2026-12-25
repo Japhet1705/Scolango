@@ -30,6 +30,7 @@ import {
 import { AppError, badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
+import { chargerParametresEcole } from '../lib/parametres.js';
 import { genererRecuPdf, type RecuPaiement } from '../lib/pdf-recu.js';
 
 const dateOu = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
@@ -594,6 +595,7 @@ export async function financeRoutes(app: FastifyInstance): Promise<void> {
 
       const anneePaiement = Number(input.datePaiement.slice(0, 4));
       const cleSequence = `RECU:${anneePaiement}`;
+      const parametres = await chargerParametresEcole(app, auth.ecoleId);
       let cree: PaiementCharge;
       try {
         cree = await app.prisma.$transaction(async (tx) => {
@@ -602,7 +604,7 @@ export async function financeRoutes(app: FastifyInstance): Promise<void> {
             create: { ecoleId: auth.ecoleId, cle: cleSequence, valeur: 1 },
             update: { valeur: { increment: 1 } },
           });
-          const recuNumero = formatRecu(anneePaiement, sequence.valeur);
+          const recuNumero = formatRecu(anneePaiement, sequence.valeur, parametres.prefixes.recu);
           return tx.paiement.create({
             data: {
               ecoleId: auth.ecoleId,

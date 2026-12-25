@@ -22,6 +22,7 @@ import {
 import { AppError, badRequest, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
+import { chargerParametresEcole } from '../lib/parametres.js';
 
 export async function elevesRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', { preHandler: [app.requirePermission('eleves.lire')] }, async (request) => {
@@ -154,6 +155,7 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
 
     const anneeDebut = annee.dateDebut.getUTCFullYear();
     const cleSequence = `MATRICULE:${anneeDebut}`;
+    const parametres = await chargerParametresEcole(app, auth.ecoleId);
 
     const resultat = await app.prisma.$transaction(async (tx) => {
       const sequence = await tx.sequence.upsert({
@@ -161,7 +163,7 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
         create: { ecoleId: auth.ecoleId, cle: cleSequence, valeur: 1 },
         update: { valeur: { increment: 1 } },
       });
-      const matricule = formatMatricule(anneeDebut, sequence.valeur);
+      const matricule = formatMatricule(anneeDebut, sequence.valeur, parametres.prefixes.matricule);
 
       const eleve = await tx.eleve.create({
         data: {
@@ -370,6 +372,7 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
 
     const anneeDebut = annee.dateDebut.getUTCFullYear();
     const cleSequence = `MATRICULE:${anneeDebut}`;
+    const parametres = await chargerParametresEcole(app, auth.ecoleId);
     const crees = await app.prisma.$transaction(
       async (tx) => {
         const sequence = await tx.sequence.upsert({
@@ -383,7 +386,7 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
         for (const ligne of valides) {
           curseur += 1;
           const d = ligne.donnees!.eleve;
-          const matricule = formatMatricule(anneeDebut, curseur);
+          const matricule = formatMatricule(anneeDebut, curseur, parametres.prefixes.matricule);
           const eleve = await tx.eleve.create({
             data: {
               ecoleId: auth.ecoleId,

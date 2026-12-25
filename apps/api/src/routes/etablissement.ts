@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { assetEcoleSchema, modifierEcoleSchema } from '@scolango/domain';
+import type { Prisma } from '@scolango/db';
+import { assetEcoleSchema, lireParametres, modifierEcoleSchema, parametresEcoleSchema } from '@scolango/domain';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
 
@@ -26,6 +27,7 @@ const ECOLE_SELECT = {
   logoPath: true,
   signaturePath: true,
   cachetPath: true,
+  parametres: true,
 } as const;
 
 const ANNEE_SELECT = {
@@ -37,8 +39,9 @@ const ANNEE_SELECT = {
   clotureeLe: true,
 } as const;
 
-function versEcole<T extends { dateCartes: Date | null }>(ecole: T) {
-  return { ...ecole, dateCartes: dateIso(ecole.dateCartes) };
+function versEcole<T extends { dateCartes: Date | null; parametres: unknown }>(ecole: T) {
+  const { parametres, ...reste } = ecole;
+  return { ...reste, dateCartes: dateIso(ecole.dateCartes), parametres: lireParametres(parametres) };
 }
 
 export async function etablissementRoutes(app: FastifyInstance): Promise<void> {
@@ -138,6 +141,31 @@ export async function etablissementRoutes(app: FastifyInstance): Promise<void> {
       return { ecole: versEcole(ecole) };
     },
   );
+
+  // Paramètres de l'établissement : barèmes, jours de classe, préfixes, notation
+  app.put('/parametres', { preHandler: [app.requirePermission('etablissement.gerer')] }, async (request) => {
+    const auth = request.authUser!;
+    const input = parseOrThrow(parametresEcoleSchema, request.body);
+    const avant = await app.prisma.ecole.findUniqueOrThrow({
+      where: { id: auth.ecoleId },
+      select: { parametres: true },
+    });
+    const ecole = await app.prisma.ecole.update({
+      where: { id: auth.ecoleId },
+      data: { parametres: input as unknown as Prisma.InputJsonValue },
+      select: ECOLE_SELECT,
+    });
+    await journaliser(app, {
+      action: 'ecole.parametres.modifier',
+      entite: 'Ecole',
+      entiteId: auth.ecoleId,
+      avant: { parametres: lireParametres(avant.parametres) },
+      apres: { parametres: input },
+      utilisateur: auth,
+      ip: request.ip,
+    });
+    return { ecole: versEcole(ecole) };
+  });
 }
 
 export async function anneesRoutes(app: FastifyInstance): Promise<void> {

@@ -20,6 +20,7 @@ import {
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
+import { chargerParametresEcole } from '../lib/parametres.js';
 
 const dateOu = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
 const isoDe = (date: Date): string => date.toISOString().slice(0, 10);
@@ -395,6 +396,7 @@ export async function presencesRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: [app.requirePermission('presences.lire'), personnelVieScolaire] },
     async (request) => {
       const auth = request.authUser!;
+      const parametres = await chargerParametresEcole(app, auth.ecoleId);
       const query = parseOrThrow(suiviPresencesQuerySchema, request.query);
 
       const classe = await app.prisma.classe.findFirst({
@@ -457,7 +459,7 @@ export async function presencesRoutes(app: FastifyInstance): Promise<void> {
         parEleve.set(evenement.eleveId, liste);
       }
 
-      const joursOuvres = nombreJoursOuvres(du, au);
+      const joursOuvres = nombreJoursOuvres(du, au, parametres.joursClasse, parametres.feries);
       const eleves = inscriptions
         .map(({ eleve }) => ({
           eleveId: eleve.id,
@@ -503,6 +505,7 @@ export async function presencesRoutes(app: FastifyInstance): Promise<void> {
   app.get('/eleves/:eleveId', { preHandler: [app.requirePermission('presences.lire')] }, async (request) => {
     const auth = request.authUser!;
     const { eleveId } = parseOrThrow(z.object({ eleveId: z.string().min(1).max(60) }), request.params);
+    const parametres = await chargerParametresEcole(app, auth.ecoleId);
     const query = parseOrThrow(presenceEleveQuerySchema, request.query);
     await verifierAccesEleve(app, auth, eleveId);
 
@@ -589,7 +592,7 @@ export async function presencesRoutes(app: FastifyInstance): Promise<void> {
         ? { heureDebut: e.creneau.heureDebut, heureFin: e.creneau.heureFin, matiere: e.creneau.matiere }
         : null,
     }));
-    const joursOuvres = du && au ? nombreJoursOuvres(du, au) : 0;
+    const joursOuvres = du && au ? nombreJoursOuvres(du, au, parametres.joursClasse, parametres.feries) : 0;
 
     return {
       eleve: {
@@ -624,10 +627,11 @@ export async function presencesRoutes(app: FastifyInstance): Promise<void> {
     });
     if (!annee) return { annee: null, eleves: [] };
 
+    const parametres = await chargerParametresEcole(app, auth.ecoleId);
     const eleves = await elevesDuCompte(app, auth);
     const du = isoDe(annee.dateDebut);
     const au = isoDe(annee.dateFin);
-    const joursOuvres = nombreJoursOuvres(du, au);
+    const joursOuvres = nombreJoursOuvres(du, au, parametres.joursClasse, parametres.feries);
     const ids = eleves.map((e) => e.id);
 
     const presences =

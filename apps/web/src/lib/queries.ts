@@ -192,6 +192,25 @@ export function useModifierEcole() {
   });
 }
 
+export function useModifierParametresEcole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: import('./types').ParametresEcole) =>
+      apiFetch<{ ecole: EtablissementInfo['ecole'] }>('/etablissement/parametres', { method: 'PUT', body: payload }),
+    onSuccess: async () => {
+      toast('Paramètres de l’établissement enregistrés.');
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['etablissement'] }),
+        queryClient.invalidateQueries({ queryKey: ['bulletins'] }),
+        queryClient.invalidateQueries({ queryKey: ['pilotage'] }),
+        queryClient.invalidateQueries({ queryKey: ['presences'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
 export function useModifierAssets() {
   const queryClient = useQueryClient();
   return useMutation({
