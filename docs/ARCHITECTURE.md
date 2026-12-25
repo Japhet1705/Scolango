@@ -409,6 +409,40 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, BadgeMoyenne, Avatar,
   StatCard, ProgressBar, Table, Pagination, Skeleton, EmptyState, ErrorState, Alert, Modal).
 
+### États financiers, paramétrage, pédagogie et confort (P6.5)
+
+- **États financiers** (`GET /api/finance/etats/...`, permission `finance.lire`, personnel uniquement —
+  parents, élèves et enseignants refusés) : `sous-seuil?mode=pourcentage|montant&seuil=&classeId=&cycleId=`
+  (élèves dont le payé est inférieur au seuil, tri par pourcentage croissant, tuteur prioritaire joint) ;
+  `inscriptions` (frais d'inscription dus / encaissés / reste par classe, hors remises) ; `par-cycle`
+  (facturé, remises, net, encaissé, reste, taux par cycle → niveau → classe) ; `caisse?date=` (journal
+  d'une journée : encaissements, annulations, ventilation par mode, net). L'onglet « États & bilans » de
+  Comptabilité expose ces quatre états (exports CSV, impression du journal de caisse).
+- **Courbe de performance** : `GET /api/bulletins/:eleveId/performance` (moyenne générale par période face
+  à la moyenne de la classe, rang, effectif, mention) — carte Recharts sur la fiche élève (rôles `notes.lire`).
+- **Listes de moyennes PDF** (A4 paysage, pdfkit, `lib/pdf-listes.ts`) :
+  `GET /api/bulletins/classe/:classeId/liste-moyennes/pdf` (élèves × périodes, moyenne annuelle pondérée
+  par le coefficient des périodes évaluées, mention, tri par moyenne) et
+  `GET /api/bulletins/classe/:classeId/moyennes-matieres/pdf?periodeId=` (élèves × matières, moyenne
+  générale, rang, légende code → intitulé).
+- **Paramétrage de l'établissement** : `PUT /api/etablissement` (`etablissement.gerer`) modifie nom,
+  adresse, ville, pays, devise (normalisée en majuscules), téléphone, e-mail et `dateCartes` (imprimée sur
+  les cartes scolaires : « Émise le … ») ; `PUT /api/etablissement/assets` enregistre logo, signature et
+  cachet officiels en data URL (PNG/JPEG ≤ 500 Ko, `bodyLimit` 1,5 Mo) — le logo est dessiné dans l'en-tête
+  des bulletins PDF, la signature et le cachet près des visas. Le référentiel devient éditable :
+  `POST/PATCH/DELETE /api/referentiel/cycles`, `/niveaux`, `/series` (`etablissement.gerer`), suppressions
+  protégées dès qu'un enfant existe (409 `CYCLE_UTILISE`, `NIVEAU_UTILISE`, `SERIE_UTILISEE`), `GET
+  /api/referentiel` renvoie désormais `cycles` et les compteurs `nbClasses` / `nbSeries` / `nbNiveaux`.
+  Les périodes acceptent `dateConseil`, imprimée sur le bulletin (« séance du … »).
+- **Confort & performance** : compression HTTP (`@fastify/compress`, seuil 1 Ko) ; index
+  `Paiement(ecoleId, anneeScolaireId, statut)`, `Paiement(datePaiement)` et
+  `Inscription(ecoleId, anneeScolaireId, statut)` (migration `index_performance`) ; toasts de confirmation
+  (`lib/toast.ts`, `<Toaster/>` monté dans `AppShell`) branchés sur les mutations clés (paiement, annulation,
+  notes, appel, changement de classe, établissement, images) ; palette de commandes `Ctrl+K` / `Cmd+K`
+  (écrans autorisés, classes, élèves via recherche serveur) et raccourcis `g` puis lettre
+  (`e` élèves, `c` classes, `m` matières, `k` cartes, `n` notes, `p` présences, `f` finance, `s` statistiques,
+  `b` établissement, `u` utilisateurs, `j` journal, `t` accueil) — `components/CommandPalette.tsx` et `AppShell.tsx`.
+
 ## Décisions (ADR courts)
 
 | # | Décision | Raison |
