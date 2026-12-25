@@ -25,3 +25,6 @@ apps/api/.data/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Journaux locaux de vérification
+api-smoke.log
