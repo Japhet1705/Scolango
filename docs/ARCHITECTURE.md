@@ -262,6 +262,63 @@ Le référentiel des formulaires est exposé par `GET /api/referentiel`.
   inscrit sur l'année, le résumé (`facture`, `remiseTotale`, `montantDu`, `paye`, `solde`, `statut`),
   l'échéancier avec les montants reçus et les six derniers paiements.
 
+### Pilotage, clôture d'année et archives (P6)
+
+- **Règles pures** (`packages/domain/src/pilotage.ts`) : `statistiquesMoyennes` (effectif, évalués,
+  moyenne, min/max, taux de réussite ≥ seuil, mentions), `decalerDateUnAn` (29 février → 28),
+  `anneeSuivanteLibelle` / `proposerAnneeSuivante` (libellé « AAAA-AAAA » incrémenté, dates +1 an),
+  `classeSuivanteProposee` (niveau d'ordre + 1, même série préférée, sinon première classe du
+  niveau, sinon `null`), `estDernierNiveau`, `propositionReinscription` (exclusion → sortie ;
+  redouble → même classe ; admis / passage conditionnel / décision manuelle → classe suivante),
+  `statutSortieCloture` (exclusion → `exclu` ; admis en classe terminale → `diplome`), libellés
+  `LIBELLES_DECISION`. Schémas Zod : `clotureSchema` (dates cohérentes, ordres de périodes
+  uniques, pas de doublon d'élève, `reinscrire` ⇔ `classeCibleId`), `creerInscriptionSchema`,
+  `changerClasseSchema`, `inscriptionParamsSchema`, `statistiquesQuerySchema`, `archivesQuerySchema`.
+- **Statistiques** : `GET /api/pilotage/statistiques?anneeId=` (permission `statistiques.lire` —
+  admin, directeur, censeur, comptable) agrège pour l'année active ou une année archivée :
+  effectifs et parité par classe ; réussite par période et par classe (moyennes générales
+  recalculées avec `calculerMoyenneGenerale`, moyennes annuelles avec `calculerMoyenneAnnuelle`,
+  `statistiquesMoyennes`) ; finances par classe et par mode d'encaissement (mêmes formules que la
+  situation : `montantFacture`, `montantDu`, `totalPaye`, `tauxRecouvrement`) ; assiduité
+  (`nombreJoursOuvres`, `compterAssiduite`, `joursAbsenceDistincts`, `tauxPresence`) ; discipline
+  (`parType`) ; **impayés** (`impayes.liste` : pour chaque élève actif, échéances dont la date
+  limite est passée et dont le reste dû > 0 — paiements rattachés à l'échéance déduits —, montant
+  échu, solde total, jours de retard max, tuteur prioritaire ; `disponible` seulement pour l'année
+  en cours). Réponse : `{ annee, annees, devise, effectifs, reussite, finances, assiduite,
+  discipline, impayes }`.
+- **Archives** : `GET /api/pilotage/archives?anneeId=` renvoie l'année, ses classes (effectif
+  actif), ses périodes et `peutImprimerBulletins` (`can(role, 'notes.lire')`). Un comptable
+  consulte les archives sans bouton d'impression ; les bulletins restent générés par
+  `GET /api/bulletins/classe/:classeId/pdf?periodeId=` (fonctionne sur une année clôturée).
+- **Aperçu de clôture** : `GET /api/pilotage/cloture/apercu` (`etablissement.gerer` — admin,
+  directeur) exige une année active non clôturée (`AUCUNE_ANNEE_ACTIVE` / `ANNEE_DEJA_CLOTUREE`,
+  409). Il propose : année suivante (libellé, dates +1 an), périodes clonées (dates +1 an),
+  classes cibles (`classesSuivantes[].sourceId` = classe de l'année à clôturer dont le clone
+  accueillera l'élève, avec `serieId` pour recalculer la proposition côté front) et pour chaque
+  inscription active : moyenne annuelle, `decisionFinAnnee` proposée, réinscription et classe
+  cible proposées (`propositionReinscription`).
+- **Clôture** : `POST /api/pilotage/cloture` `{ anneeSuivante: { libelle, dateDebut, dateFin },
+  eleves: [{ inscriptionId, decision, reinscrire, classeCibleId }] }`. Validations hors
+  transaction : libellé déjà pris (`ANNEE_EXISTANTE`, 409), inscription hors année active
+  (`INSCRIPTION_INVALIDE`, 400), classe cible hors année (`CLASSE_INVALIDE`, 400). Une seule
+  transaction (`timeout` 60 s) : re-vérification de l'année active, création et activation de
+  l'année suivante, ancienne année `active = false` + `clotureeLe`, clonage des classes (niveau,
+  série, capacité, prof principal) avec `classeMatieres`, `fraisScolaires` et `echeances` décalées
+  d'un an, `periodes` décalées d'un an (non verrouillées), puis pour chaque élève : décision
+  enregistrée sur l'ancienne inscription (`decisionFinAnnee`), sortie motivée si non réinscrit
+  (`statutSortieCloture` → `exclu` ou `diplome`, `dateSortie` = fin de l'année, motif), nouvelle
+  inscription (`statut: actif`, `dateEntree` = début de l'année suivante) dans le clone de la
+  classe cible. Aucune suppression ; audit `annee.cloturer`. Réponse 201 : `{ anneeCloturee,
+  anneeSuivante, classesClonnees, periodesCreees, reinscrits, nonReinscrits }`.
+- **Réinscription et changement de classe** (routes `eleves`) : `GET /api/eleves/annees`
+  (liste des années pour le filtre de la liste des élèves), `GET /api/eleves/:id/inscription-options`
+  (années non clôturées avec `dejaInscrit` et classes), `POST /api/eleves/:id/inscriptions`
+  (`{ anneeScolaireId, classeId, dateEntree? }` → 201 ; 409 `ELEVE_DEJA_INSCRIT` ; 409
+  `ANNEE_CLOTUREE` ; 400 `CLASSE_INVALIDE` si la classe n'appartient pas à l'année) et
+  `PATCH /api/eleves/:id/inscriptions/:inscriptionId` `{ classeId }` (changement de classe dans
+  la même année ; 409 `ANNEE_CLOTUREE` sur une année clôturée ; même classe → 200 sans écriture).
+  Audits `eleve.inscrire` et `eleve.changer_classe`.
+
 ## Gestion des erreurs
 
 Toutes les erreurs sortent au format :
@@ -278,14 +335,16 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
 - **Routes** (TanStack Router, code-based) : `/`, `/login`, `/eleves`, `/eleves/nouveau`,
   `/eleves/import`, `/eleves/$eleveId`, `/eleves/$eleveId/modifier`, `/eleves/$eleveId/carte`,
   `/classes`, `/classes/nouvelle`, `/classes/$classeId/modifier`, `/matieres`, `/cartes`,
-  `/notes`, `/presences`, `/emploi-du-temps`, `/finance`, `/etablissement`, `/utilisateurs`,
-  `/journal`.
+  `/notes`, `/presences`, `/emploi-du-temps`, `/finance`, `/pilotage`, `/etablissement`,
+  `/utilisateurs`, `/journal`.
 - **État serveur** : TanStack Query (`useDashboard`, `useEleves`, `useClasses`, `useClasse`,
   `useMatieres`, `useEleve`, `useUtilisateurs`, `useJournal`, `useEtablissement`,
   `useReferentiel`, `usePeriodes`, `useGrilleNotes`, `useBulletinsClasse`, `useBulletinEleve`,
   `useMesBulletins`, `useAppel`, `useSuiviPresences`, `usePresenceEleve`, `useMesPresences`,
   `useDiscipline`, `useEmploiDuTemps`, `useSituationFinanciere`, `useDossierFinancier`,
-  `usePaiements`, `useRemises`, `useFraisClasses`, `useMesFinances`) et mutations avec invalidation
+  `usePaiements`, `useRemises`, `useFraisClasses`, `useMesFinances`, `useAnneesEleves`,
+  `useClassesAnnee`, `useInscriptionOptions`, `useStatistiquesPilotage`, `useArchivesAnnee`,
+  `useApercuCloture`) et mutations avec invalidation
   (`useCreerClasse`, `useModifierClasse`, `useSupprimerClasse`, `useCreerEleve`, `useModifierEleve`,
   `useChangerStatutEleve`, `useImporterEleves`, `useCreerMatiere`, `useModifierMatiere`,
   `useSupprimerMatiere`, `useCreerUtilisateur`, `useModifierUtilisateur`,
@@ -294,8 +353,9 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   `useEnregistrerAppel`, `useJustifierPresence`, `useCreerDiscipline`, `useModifierDiscipline`,
   `useSupprimerDiscipline`, `useCreerCreneau`, `useModifierCreneau`, `useSupprimerCreneau`,
   `useEncaisserPaiement`, `useAnnulerPaiement`, `useCreerRemise`, `useModifierRemise`,
-  `useModifierFrais`). Les pages sont chargées à la demande (chunks séparés ; Recharts n'est
-  téléchargé qu'avec le tableau de bord).
+  `useModifierFrais`, `useReinscrireEleve`, `useChangerClasseEleve`, `useCloturerAnnee`).
+  Les pages sont chargées à la demande (chunks séparés ; Recharts n'est téléchargé qu'avec le
+  tableau de bord et les statistiques).
 - **Écran Notes & bulletins** (`/notes`) : onglets « Saisie des notes » (grille éditable,
   statistiques en direct, import CSV), « Bulletins & classement » (cartes de synthèse, classement,
   modale de bulletin avec appréciations et PDF) et « Périodes » (`notes.verrouiller`). Les comptes
@@ -328,6 +388,22 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   `DossierFinancierModal` (résumé, échéancier, remises, paiements avec reçus PDF) complètent
   l'écran. Un compte **parent** voit sur `/finance` et dans « Mon espace » le panneau
   `MesFinancesPanel` (situation, échéancier, derniers paiements et reçus de ses enfants).
+- **Écran Pilotage** (`/pilotage`, permission `statistiques.lire`) : trois onglets —
+  « Statistiques » (`StatistiquesPanel` : sélecteur d'année active ou archivée, cinq cartes KPI
+  — effectif, moyenne générale, taux de réussite, recouvrement, présence —, quatre graphiques
+  Recharts — moyenne par période, moyenne annuelle par classe, effectifs et parité empilés,
+  recouvrement par classe encaissé / reste —, tableaux réussite par classe, finances par classe,
+  encaissements par mode, assiduité par classe, tableau « Impayés à relancer » avec échéances,
+  jours de retard et tuteur, export CSV de chaque tableau via `lib/csv.ts`), « Archives »
+  (`ArchivesPanel` : année clôturée, matrice classes × périodes avec téléchargement des
+  bulletins PDF si `notes.lire`) et « Clôture d'année » (`CloturePanel`, réservé à
+  `etablissement.gerer` : formulaire année suivante, tableau des élèves avec sélecteurs
+  Décision et Classe de l'année suivante — la décision recalcule la proposition avec
+  `propositionReinscription`, modale de confirmation avec récapitulatif, écran de succès).
+- **Fiche élève** : la carte « Scolarité » porte les actions « Changer de classe » (année active
+  uniquement) et « Inscrire dans une année » (années non clôturées où l'élève n'est pas inscrit),
+  chacune avec sa modale. La liste des élèves (`/eleves`) filtre par année scolaire
+  (`useAnneesEleves`, classes de l'année chargées via `useClassesAnnee`).
 - **Design system** : tokens CSS (`--paper`, `--surface`, `--ink`, `--accent`…) exposés à
   Tailwind 4 via `@theme inline`, thème clair par défaut + thème sombre (`data-theme="dark"`),
   primitives dans `components/ui.tsx` (Button, Input, Select, Card, Badge, BadgeMoyenne, Avatar,

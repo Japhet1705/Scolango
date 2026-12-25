@@ -65,6 +65,9 @@ const MonEspacePage = lazy(() =>
 const FinancePage = lazy(() =>
   import('./pages/FinancePage').then((m) => ({ default: m.FinancePage })),
 );
+const PilotagePage = lazy(() =>
+  import('./pages/PilotagePage').then((m) => ({ default: m.PilotagePage })),
+);
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
@@ -308,6 +311,16 @@ const etablissementRoute = createRoute({
   ),
 });
 
+const pilotageRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/pilotage',
+  component: () => (
+    <Guard permission="statistiques.lire">
+      <PilotagePage />
+    </Guard>
+  ),
+});
+
 const utilisateursRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/utilisateurs',
@@ -346,6 +359,7 @@ const routeTree = rootRoute.addChildren([
   presencesRoute,
   emploiDuTempsRoute,
   financeRoute,
+  pilotageRoute,
   etablissementRoute,
   utilisateursRoute,
   journalRoute,

@@ -4,13 +4,15 @@
 Élèves, classes, notes, présences, finance et pilotage — servis par une API unique, pensés pour
 plusieurs postes et pour l'impression.
 
-> **État : phases 1 (Socle), 2 (Référentiel & élèves), 3 (Notes & bulletins), 4 (Vie scolaire) et
-> 5 (Finance) livrées.** Connexion, rôles et permissions, API, base PostgreSQL, design system, seed
-> réaliste, écrans Élèves / Classes / Matières / Cartes scolaires / Établissement / Utilisateurs /
-> Journal d'audit, création et modification de classes, inscription et modification d'élèves, import
-> CSV, gestion des comptes, **notes, périodes, bulletins PDF et appréciations**, **appel, suivi des
-> absences, discipline et emploi du temps**, **situation des paiements, encaissements avec reçus PDF,
-> remises et échéanciers par classe**. Restent les phases 6 (Pilotage & clôture) et 7 (Finitions).
+> **État : phases 1 (Socle), 2 (Référentiel & élèves), 3 (Notes & bulletins), 4 (Vie scolaire),
+> 5 (Finance) et 6 (Pilotage & clôture) livrées.** Connexion, rôles et permissions, API, base
+> PostgreSQL, design system, seed réaliste, écrans Élèves / Classes / Matières / Cartes scolaires /
+> Établissement / Utilisateurs / Journal d'audit, création et modification de classes, inscription
+> et modification d'élèves, import CSV, gestion des comptes, **notes, périodes, bulletins PDF et
+> appréciations**, **appel, suivi des absences, discipline et emploi du temps**, **situation des
+> paiements, encaissements avec reçus PDF, remises et échéanciers par classe**, **statistiques de
+> pilotage (réussite, recouvrement, assiduité, impayés à relancer), clôture d'année transactionnelle
+> et archives (bulletins d'une année clôturée réimprimables)**. Reste la phase 7 (Finitions).
 
 ---
 
@@ -20,7 +22,9 @@ plusieurs postes et pour l'impression.
 |---|---|---|
 | Socle | Connexion | E-mail + mot de passe (Argon2id), session par jeton court + cookie httpOnly renouvelé par rotation |
 | Pilotage | Tableau de bord | Élèves, classes, enseignants, taux de recouvrement, effectifs par classe, répartition par sexe, moyennes par période, dernières inscriptions et activités |
-| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtre par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline), **inscription** (identité, tuteur, classe — matricule automatique), **modification de la fiche et du tuteur**, **changement de statut d'inscription** (transféré, abandon, exclu, diplômé, réactivation), **import CSV** avec rapport d'erreurs ligne par ligne et détection des doublons |
+| Pilotage | Statistiques | Pour l'année en cours ou une **année archivée** : effectifs et parité par classe, **réussite par période** (moyenne, taux ≥ 10/20, min–max, mentions) et **par classe**, **finances** par classe et par mode d'encaissement, **assiduité** et discipline, **impayés à relancer** (échéances échues, jours de retard, tuteur à contacter) ; graphiques Recharts, tableaux détaillés, **exports CSV** |
+| Pilotage | Clôture & archives | **Clôture d'année** réservée à la direction (admin, directeur) : décisions de fin d'année proposées d'après la moyenne annuelle (admis, passage conditionnel, redouble, exclusion — **modifiables élève par élève**), réinscription dans la classe de l'année suivante ou sortie, année suivante créée et activée, **classes dupliquées avec matières, frais, échéances et périodes (dates +1 an)**, décisions archivées, sorties motivées (diplômé, exclu), aucune suppression. **Archives** : réimpression des **bulletins d'une année clôturée** (classe × période, PDF), consultation des statistiques archivées |
+| Scolarité | Élèves | Liste paginée, recherche (nom, prénom, matricule), filtres par **année scolaire** et par classe, fiche détaillée (scolarité, tuteurs, situation financière, discipline), **inscription** (identité, tuteur, classe — matricule automatique), **modification de la fiche et du tuteur**, **changement de statut d'inscription** (transféré, abandon, exclu, diplômé, réactivation), **changement de classe** et **inscription dans une autre année** depuis la fiche élève, **import CSV** avec rapport d'erreurs ligne par ligne et détection des doublons |
 | Scolarité | Classes | Effectif / capacité, professeur principal, matières avec coefficients et enseignants, frais et échéances, **création** (pré-remplissage depuis une classe existante), **modification** (matières, coefficients, frais, capacité), **suppression** (refusée si la classe porte des inscriptions) |
 | Scolarité | Matières | Référentiel des matières (code, nom, groupe), nombre de classes utilisatrices, **création, modification, suppression protégée** (refusée si utilisée par une classe ou un créneau) |
 | Scolarité | Cartes scolaires | Carte imprimable par élève (340 × 214 px, palette conservée à l'impression) et planche de toute une classe (2 cartes par ligne A4) |
@@ -108,14 +112,16 @@ L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo
 
 ## Tests
 
-- **Domaine** (`packages/domain`) : 119 tests, 98,6 % des lignes, 91,9 % des branches —
+- **Domaine** (`packages/domain`) : 147 tests, 98,6 % des lignes, 92,4 % des branches —
   moyennes pondérées, rangs avec ex-aequo, mentions, décisions de fin d'année, remises,
   soldes, numérotation, matrice de permissions, analyse d'un fichier CSV d'import
   (séparateurs, guillemets, dates françaises, erreurs par ligne, doublons), jours ouvrés,
   taux de présence, comptage d'assiduité, durée et chevauchement de créneaux, détection des
   conflits d'emploi du temps, statut d'échéance (payée, partielle, en retard, à venir),
-  montants en lettres pour les reçus.
-- **API** (`apps/api`) : 57 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
+  montants en lettres pour les reçus, statistiques de moyennes (effectifs, taux de réussite,
+  mentions), année suivante (libellé, dates +1 an, 29 février), classe suivante proposée
+  (même série ou non), proposition de réinscription par décision, schéma de clôture.
+- **API** (`apps/api`) : 62 tests d'intégration sur un vrai PostgreSQL (Fastify `inject`) —
   connexion, verrouillage après 5 échecs, rotation et révocation des sessions, RBAC par rôle,
   pagination et filtres des élèves, dossier élève et situation financière, référentiel,
   création/modification/suppression de classe (matières, frais, doublons, séries incohérentes,
@@ -128,7 +134,12 @@ L'écran de connexion n'affiche ces comptes que si `DEMO_MODE=true` (dev / démo
   enseignant / salle, lecture par classe ou enseignant), **finance** (situation cohérente et
   filtres, dossier avec remise, encaissement + rejeu idempotent + reçu PDF + annulation,
   validations et rôles autorisés, journal des encaissements, remises, frais et échéanciers
-  avec échéance payée protégée, situation parent et accès aux reçus), tableau de bord.
+  avec échéance payée protégée, situation parent et accès aux reçus), **pilotage** (statistiques
+  cohérentes avec la finance, rôles autorisés, impayés, archives et droit d'impression,
+  aperçu de clôture, refus sans écriture, clôture complète avec clone des classes / matières /
+  frais / échéances / périodes, réinscriptions, diplômés et exclus, bulletin d'une année
+  archivée réimprimable, statistiques de l'année archivée, réinscription et changement de
+  classe, refus sur année clôturée), tableau de bord.
 
 Les tests d'intégration ont besoin d'une base dédiée (migrations + seed appliqués) :
 
@@ -151,12 +162,12 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 │   │   └── src/
 │   │       ├── lib/          # crypto (Argon2id), jwt, erreurs, validation, audit
 │   │       ├── plugins/      # authenticate + requirePermission
-│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, matieres, eleves, notes, periodes, bulletins, presences, discipline, emploi-du-temps, finance, dashboard, journal, utilisateurs
+│   │       └── routes/       # health, auth, etablissement, annees, referentiel, classes, matieres, eleves, notes, periodes, bulletins, presences, discipline, emploi-du-temps, finance, pilotage, dashboard, journal, utilisateurs
 │   └── web/                  # React 19 + Vite + Tailwind 4 + TanStack
 │       └── src/
-│           ├── components/   # design system (ui.tsx), AppShell, Guard, FormulaireClasse, CarteEleve, evaluation/, vie-scolaire/, finance/
-│           ├── lib/          # client API, auth, requêtes, formats, navigation
-│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève, Modifier, Import), Fiche élève (+ Carte), Classes (+ Nouvelle, Modifier), Matières, Cartes scolaires, Notes & bulletins, Présences, Emploi du temps, Comptabilité, Mon espace, Utilisateurs, Journal, Établissement
+│           ├── components/   # design system (ui.tsx), AppShell, Guard, FormulaireClasse, CarteEleve, evaluation/, vie-scolaire/, finance/, pilotage/
+│           ├── lib/          # client API, auth, requêtes, formats, navigation, csv
+│           └── pages/        # Login, Dashboard, Élèves (+ Nouvel élève, Modifier, Import), Fiche élève (+ Carte), Classes (+ Nouvelle, Modifier), Matières, Cartes scolaires, Notes & bulletins, Présences, Emploi du temps, Comptabilité, Pilotage, Mon espace, Utilisateurs, Journal, Établissement
 ├── packages/
 │   ├── domain/               # règles métier pures + schémas Zod + permissions (partagé API/front)
 │   └── db/                   # schéma Prisma, migrations, seed
@@ -187,11 +198,11 @@ En CI (GitHub Actions), PostgreSQL 16 est fourni comme service et ces étapes so
 | Phase | Contenu | État |
 |---|---|---|
 | P1 — Socle | monorepo, CI, schéma + migration, auth/RBAC, design system, seed, écrans de lecture | **livrée** |
-| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **livrée** — import CSV compatible Excel/LibreOffice, cartes scolaires imprimables ; restent la réinscription / le changement de classe (avec P6) et la photo élève |
+| P2 — Référentiel & élèves | CRUD classes/matières/enseignants, inscriptions, import Excel, tuteurs, cartes | **livrée** — import CSV compatible Excel/LibreOffice, cartes scolaires imprimables ; la réinscription et le changement de classe sont livrés avec P6 ; reste la photo élève |
 | P3 — Notes & bulletins | saisie, verrouillage, bulletins PDF, appréciations | **livrée** — grille de saisie et import CSV, périodes verrouillables, bulletins individuels et de classe en PDF (pdfkit), appréciations par matière et synthèse du conseil, espace parent / élève ; restent les appréciations assistées par IA (P7) |
 | P4 — Vie scolaire | présences, discipline, emploi du temps | **livrée** — appel par journée ou créneau (présent / absent / retard, motif, justification), suivi des absences par classe et période avec bascule de justification, discipline (avertissement, blâme, exclusion, autre) avec sanction et durée, emploi du temps par classe ou enseignant avec détection des conflits ; espaces parent / élève : assiduité et emploi du temps |
-| P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | **livrée** — frais et échéanciers par classe, remises (montant / pourcentage), encaissements avec clé d'idempotence et numéro de reçu séquentiel, reçu PDF A5 avec montant en lettres, annulation motivée (écriture inverse), journal des encaissements filtrable, dossier financier par élève, situation financière et reçus côté parent ; restent les relances d'impayés (P6) |
-| P6 — Pilotage & clôture | statistiques avancées, clôture d'année transactionnelle, archives | à venir |
+| P5 — Finance | frais, échéances, remises, encaissements, reçus PDF, caisse | **livrée** — frais et échéanciers par classe, remises (montant / pourcentage), encaissements avec clé d'idempotence et numéro de reçu séquentiel, reçu PDF A5 avec montant en lettres, annulation motivée (écriture inverse), journal des encaissements filtrable, dossier financier par élève, situation financière et reçus côté parent ; les relances d'impayés sont livrées avec P6 |
+| P6 — Pilotage & clôture | statistiques avancées, clôture d'année transactionnelle, archives | **livrée** — statistiques par année (active ou archivée) : réussite par période et par classe, effectifs et parité, finances par classe et par mode, assiduité, discipline, impayés à relancer avec tuteur et jours de retard, exports CSV ; clôture d'année en une transaction : décisions proposées puis modifiables élève par élève, réinscriptions, année suivante créée et activée, classes / matières / frais / échéances / périodes clonés (dates +1 an), décisions archivées, diplômés et exclus motivés, aucune suppression ; archives : bulletins d'une année clôturée réimprimables (classe × période), statistiques de l'année archivée ; réinscription individuelle et changement de classe depuis la fiche élève, filtre par année dans la liste des élèves |
 | P7 — Finitions | assistant IA, impression, PWA, déploiement | à venir |
 
 ## Licence

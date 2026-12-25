@@ -986,4 +986,175 @@ export interface MesFinancesResponse {
   eleves: MesFinancesEleve[];
 }
 
+// ─── Pilotage & clôture (P6) ────────────────────────────────────────────────
+
+export type Decision = 'admis' | 'passage_conditionnel' | 'redouble' | 'exclusion';
+
+export interface StatsMoyennes {
+  effectif: number;
+  evalues: number;
+  moyenne: number | null;
+  min: number | null;
+  max: number | null;
+  tauxReussite: number | null;
+  mentions: Record<string, number>;
+}
+
+export interface AnneeResume {
+  id: string;
+  libelle: string;
+  dateDebut: string;
+  dateFin: string;
+  active: boolean;
+  clotureeLe: string | null;
+}
+
+export interface ImpayeEleve {
+  eleveId: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  classe: { id: string; nom: string } | null;
+  tuteur: { nom: string; prenom: string; telephone: string | null; lien: string } | null;
+  montantEchu: number;
+  soldeTotal: number;
+  joursRetardMax: number;
+  echeances: Array<{ libelle: string; dateLimite: string; reste: number; joursRetard: number }>;
+}
+
+export interface StatistiquesPilotage {
+  annee: AnneeResume;
+  annees: AnneeResume[];
+  devise: string;
+  effectifs: {
+    total: number;
+    filles: number;
+    garcons: number;
+    parClasse: Array<{ classeId: string; nom: string; effectif: number; filles: number; garcons: number }>;
+  };
+  reussite: {
+    parPeriode: Array<StatsMoyennes & { periodeId: string; nom: string; ordre: number }>;
+    parClasse: Array<StatsMoyennes & { classeId: string; nom: string }>;
+    globale: StatsMoyennes;
+  };
+  finances: {
+    factureTotale: number;
+    remisesTotales: number;
+    montantDuTotal: number;
+    encaisse: number;
+    reste: number;
+    tauxRecouvrement: number;
+    parClasse: Array<{
+      classeId: string;
+      nom: string;
+      effectif: number;
+      facture: number;
+      remise: number;
+      montantDu: number;
+      encaisse: number;
+      reste: number;
+      tauxRecouvrement: number;
+    }>;
+    parMode: Array<{ mode: string; montant: number; nb: number }>;
+  };
+  assiduite: {
+    joursOuvres: number;
+    absences: number;
+    absencesJustifiees: number;
+    absencesNonJustifiees: number;
+    retards: number;
+    tauxPresence: number | null;
+    parClasse: Array<{
+      classeId: string;
+      nom: string;
+      absences: number;
+      absencesJustifiees: number;
+      absencesNonJustifiees: number;
+      retards: number;
+      tauxPresence: number | null;
+    }>;
+  };
+  discipline: { total: number; parType: Record<string, number> };
+  impayes: { disponible: boolean; total: number; montant: number; liste: ImpayeEleve[] };
+}
+
+export interface ClasseSuivante {
+  sourceId: string;
+  nom: string;
+  niveau: string;
+  ordre: number;
+  serie: string | null;
+  serieId: string | null;
+}
+
+export interface PeriodeSuivante {
+  nom: string;
+  type: string;
+  ordre: number;
+  dateDebut: string | null;
+  dateFin: string | null;
+  dateLimiteSaisie: string | null;
+  coefficient: number;
+}
+
+export interface ApercuEleveCloture {
+  inscriptionId: string;
+  eleveId: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  classe: { id: string; nom: string };
+  moyenneAnnuelle: number | null;
+  decisionProposee: Decision | null;
+  reinscrire: boolean;
+  classeCibleId: string | null;
+}
+
+export interface ApercuCloture {
+  annee: AnneeResume;
+  anneeSuivante: { libelle: string; dateDebut: string; dateFin: string };
+  classesSuivantes: ClasseSuivante[];
+  periodes: PeriodeSuivante[];
+  eleves: ApercuEleveCloture[];
+}
+
+export interface DecisionCloturePayload {
+  inscriptionId: string;
+  decision: Decision | null;
+  reinscrire: boolean;
+  classeCibleId: string | null;
+}
+
+export interface CloturePayload {
+  anneeSuivante: { libelle: string; dateDebut: string; dateFin: string };
+  eleves: DecisionCloturePayload[];
+}
+
+export interface ClotureResultat {
+  anneeCloturee: { id: string; libelle: string };
+  anneeSuivante: { id: string; libelle: string; dateDebut: string; dateFin: string };
+  classesClonnees: number;
+  periodesCreees: number;
+  reinscrits: number;
+  nonReinscrits: number;
+}
+
+export interface ArchivesAnnee {
+  annee: AnneeResume;
+  peutImprimerBulletins: boolean;
+  classes: Array<{ id: string; nom: string; niveau: string; serie: string | null; effectif: number }>;
+  periodes: Array<{ id: string; nom: string; ordre: number; type: string; verrouillee: boolean }>;
+}
+
+export interface InscriptionOptionAnnee {
+  id: string;
+  libelle: string;
+  active: boolean;
+  clotureeLe: string | null;
+  dateDebut: string;
+  dateFin: string;
+  dejaInscrit: boolean;
+  classes: Array<{ id: string; nom: string; niveau: string; serie: string | null }>;
+}
+
 export type { Permission, Role, TypeNote };

@@ -49,6 +49,12 @@ import type {
   RemiseItem,
   RemisesResponse,
   Referentiel,
+  ApercuCloture,
+  ArchivesAnnee,
+  CloturePayload,
+  ClotureResultat,
+  InscriptionOptionAnnee,
+  StatistiquesPilotage,
   SituationFinanciereResponse,
   SuiviPresences,
   TypeNote,
@@ -76,6 +82,7 @@ export interface ParametresEleves {
   pageSize: number;
   search?: string;
   classeId?: string;
+  anneeScolaireId?: string;
 }
 
 export function useEleves(params: ParametresEleves) {
@@ -84,11 +91,32 @@ export function useEleves(params: ParametresEleves) {
   recherche.set('pageSize', String(params.pageSize));
   if (params.search) recherche.set('search', params.search);
   if (params.classeId) recherche.set('classeId', params.classeId);
+  if (params.anneeScolaireId) recherche.set('anneeScolaireId', params.anneeScolaireId);
 
   return useQuery({
-    queryKey: ['eleves', params.page, params.pageSize, params.search ?? '', params.classeId ?? ''],
+    queryKey: ['eleves', params.page, params.pageSize, params.search ?? '', params.classeId ?? '', params.anneeScolaireId ?? ''],
     queryFn: () => apiFetch<ElevesPage>(`/eleves?${recherche.toString()}`),
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useAnneesEleves() {
+  return useQuery({
+    queryKey: ['eleves', 'annees'],
+    queryFn: () =>
+      apiFetch<{ annees: Array<{ id: string; libelle: string; active: boolean; clotureeLe: string | null }> }>(
+        '/eleves/annees',
+      ),
+    retry: false,
+  });
+}
+
+export function useClassesAnnee(anneeId: string | null) {
+  return useQuery({
+    queryKey: ['classes', 'annee', anneeId ?? ''],
+    queryFn: () => apiFetch<{ anneeScolaireId: string | null; data: ClasseItem[] }>(`/classes?anneeScolaireId=${encodeURIComponent(anneeId ?? '')}`),
+    enabled: anneeId !== null,
+    retry: false,
   });
 }
 
@@ -954,5 +982,101 @@ export function useMesFinances() {
     queryKey: ['finance', 'mes'],
     queryFn: () => apiFetch<MesFinancesResponse>('/finance/mes'),
     retry: false,
+  });
+}
+
+// ─── Pilotage & clôture (P6) ────────────────────────────────────────────────
+
+export function useStatistiquesPilotage(anneeId: string | null) {
+  return useQuery({
+    queryKey: ['pilotage', 'statistiques', anneeId ?? 'active'],
+    queryFn: () =>
+      apiFetch<StatistiquesPilotage>(
+        `/pilotage/statistiques${anneeId ? `?anneeId=${encodeURIComponent(anneeId)}` : ''}`,
+      ),
+    retry: false,
+  });
+}
+
+export function useArchivesAnnee(anneeId: string | null) {
+  return useQuery({
+    queryKey: ['pilotage', 'archives', anneeId ?? ''],
+    queryFn: () => apiFetch<ArchivesAnnee>(`/pilotage/archives?anneeId=${encodeURIComponent(anneeId ?? '')}`),
+    enabled: anneeId !== null,
+    retry: false,
+  });
+}
+
+export function useApercuCloture(enabled: boolean) {
+  return useQuery({
+    queryKey: ['pilotage', 'cloture', 'apercu'],
+    queryFn: () => apiFetch<ApercuCloture>('/pilotage/cloture/apercu'),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useCloturerAnnee() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CloturePayload) =>
+      apiFetch<ClotureResultat>('/pilotage/cloture', { method: 'POST', body: payload }),
+    onSuccess: async () => {
+      // Nouvelle année active : toutes les données (classes, périodes, élèves,
+      // finance, tableau de bord, journal) changent de référentiel.
+      await queryClient.invalidateQueries();
+    },
+  });
+}
+
+export function useInscriptionOptions(eleveId: string | null) {
+  return useQuery({
+    queryKey: ['eleve', eleveId ?? '', 'inscription-options'],
+    queryFn: () =>
+      apiFetch<{ annees: InscriptionOptionAnnee[] }>(
+        `/eleves/${encodeURIComponent(eleveId ?? '')}/inscription-options`,
+      ),
+    enabled: eleveId !== null,
+    retry: false,
+  });
+}
+
+function invaliderInscriptionsEleve(queryClient: ReturnType<typeof useQueryClient>, eleveId: string) {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: ['eleve', eleveId] }),
+    queryClient.invalidateQueries({ queryKey: ['eleves'] }),
+    queryClient.invalidateQueries({ queryKey: ['classes'] }),
+    queryClient.invalidateQueries({ queryKey: ['classe'] }),
+    queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+    queryClient.invalidateQueries({ queryKey: ['journal'] }),
+    queryClient.invalidateQueries({ queryKey: ['pilotage'] }),
+  ]);
+}
+
+export function useReinscrireEleve(eleveId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { anneeScolaireId: string; classeId: string; dateEntree?: string }) =>
+      apiFetch<{ inscriptionId: string; annee: string; classe: string }>(
+        `/eleves/${encodeURIComponent(eleveId)}/inscriptions`,
+        { method: 'POST', body: payload },
+      ),
+    onSuccess: async () => {
+      await invaliderInscriptionsEleve(queryClient, eleveId);
+    },
+  });
+}
+
+export function useChangerClasseEleve(eleveId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ inscriptionId, classeId }: { inscriptionId: string; classeId: string }) =>
+      apiFetch<{ ok: boolean; inscriptionId: string; classe: { id: string; nom: string } }>(
+        `/eleves/${encodeURIComponent(eleveId)}/inscriptions/${encodeURIComponent(inscriptionId)}`,
+        { method: 'PATCH', body: { classeId } },
+      ),
+    onSuccess: async () => {
+      await invaliderInscriptionsEleve(queryClient, eleveId);
+    },
   });
 }

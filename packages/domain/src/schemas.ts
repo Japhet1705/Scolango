@@ -497,3 +497,120 @@ export const modifierFraisSchema = z
     }
   });
 export type ModifierFraisInput = z.infer<typeof modifierFraisSchema>;
+
+// ─── Pilotage & clôture (P6) ───────────────────────────────────────────────
+
+export const decisionSchema = z.enum(['admis', 'passage_conditionnel', 'redouble', 'exclusion']);
+
+export const statistiquesQuerySchema = z.object({
+  anneeId: z.string().min(1).max(60).optional(),
+});
+export type StatistiquesQuery = z.infer<typeof statistiquesQuerySchema>;
+
+export const archivesQuerySchema = z.object({
+  anneeId: z.string().min(1, 'Année manquante.').max(60),
+});
+export type ArchivesQuery = z.infer<typeof archivesQuerySchema>;
+
+export const periodeSuivanteSchema = z
+  .object({
+    nom: z.string().trim().min(2, 'Le nom est requis.').max(60),
+    type: typePeriodeSchema,
+    ordre: z.coerce.number().int().min(1, 'Ordre invalide.').max(12, '12 périodes au maximum.'),
+    dateDebut: dateIsoSchema.nullable().optional(),
+    dateFin: dateIsoSchema.nullable().optional(),
+    dateLimiteSaisie: dateIsoSchema.nullable().optional(),
+    coefficient: z.coerce.number().min(0.1).max(10).optional(),
+    verrouillee: z.boolean().optional(),
+  })
+  .superRefine((periode, ctx) => {
+    if (periode.dateDebut && periode.dateFin && periode.dateFin < periode.dateDebut) {
+      ctx.addIssue({ code: 'custom', path: ['dateFin'], message: 'La date de fin doit suivre la date de début.' });
+    }
+  });
+export type PeriodeSuivanteInput = z.infer<typeof periodeSuivanteSchema>;
+
+export const decisionClotureSchema = z.object({
+  inscriptionId: z.string().min(1, 'Inscription manquante.'),
+  decision: decisionSchema.nullable().optional(),
+  reinscrire: z.boolean(),
+  classeCibleId: z.string().min(1).nullable().optional(),
+});
+
+export const clotureSchema = z
+  .object({
+    anneeSuivante: z.object({
+      libelle: z.string().trim().min(4, 'Le libellé est requis.').max(20, '20 caractères au maximum.'),
+      dateDebut: dateIsoSchema,
+      dateFin: dateIsoSchema,
+    }),
+    periodes: z.array(periodeSuivanteSchema).max(12, '12 périodes au maximum.').optional(),
+    eleves: z.array(decisionClotureSchema).max(2000, '2000 élèves au maximum.'),
+  })
+  .superRefine((cloture, ctx) => {
+    const { dateDebut, dateFin } = cloture.anneeSuivante;
+    if (dateFin <= dateDebut) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['anneeSuivante', 'dateFin'],
+        message: 'La date de fin doit suivre la date de début.',
+      });
+    }
+    if (cloture.periodes) {
+      const ordres = new Set<number>();
+      cloture.periodes.forEach((periode, index) => {
+        if (ordres.has(periode.ordre)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['periodes', index, 'ordre'],
+            message: 'Deux périodes ne peuvent pas avoir le même ordre.',
+          });
+        }
+        ordres.add(periode.ordre);
+      });
+    }
+    const vus = new Set<string>();
+    cloture.eleves.forEach((eleve, index) => {
+      if (vus.has(eleve.inscriptionId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['eleves', index, 'inscriptionId'],
+          message: 'Un élève apparaît plusieurs fois dans la clôture.',
+        });
+      }
+      vus.add(eleve.inscriptionId);
+      if (eleve.reinscrire && !eleve.classeCibleId) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['eleves', index, 'classeCibleId'],
+          message: 'Choisissez une classe de réinscription.',
+        });
+      }
+      if (!eleve.reinscrire && eleve.classeCibleId) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['eleves', index, 'classeCibleId'],
+          message: 'Une classe cible ne peut pas être fournie sans réinscription.',
+        });
+      }
+    });
+  });
+export type ClotureInput = z.infer<typeof clotureSchema>;
+
+export const creerInscriptionSchema = z.object({
+  anneeScolaireId: z.string().min(1, 'Année manquante.'),
+  classeId: z.string().min(1, 'Classe manquante.'),
+  dateEntree: dateIsoSchema.optional(),
+});
+export type CreerInscriptionInput = z.infer<typeof creerInscriptionSchema>;
+
+export const changerClasseSchema = z.object({
+  classeId: z.string().min(1, 'Classe manquante.'),
+});
+export type ChangerClasseInput = z.infer<typeof changerClasseSchema>;
+
+export const inscriptionParamsSchema = z.object({
+  id: z.string().min(1, 'Identifiant élève manquant.').max(60),
+  inscriptionId: z.string().min(1, 'Inscription manquante.').max(60),
+});
+export type InscriptionParams = z.infer<typeof inscriptionParamsSchema>;

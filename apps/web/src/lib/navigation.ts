@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   BookOpen,
   Building2,
   CalendarCheck,
@@ -29,6 +30,7 @@ export type RouteApp =
   | '/presences'
   | '/emploi-du-temps'
   | '/finance'
+  | '/pilotage'
   | '/etablissement'
   | '/utilisateurs'
   | '/journal';
@@ -53,6 +55,7 @@ export const NAVIGATION: GroupeNavigation[] = [
     titre: 'Pilotage',
     items: [
       { to: '/', label: 'Tableau de bord', icon: LayoutDashboard, permission: 'dashboard.lire', exact: true },
+      { to: '/pilotage', label: 'Statistiques', icon: BarChart3, permission: 'statistiques.lire' },
     ],
   },
   {

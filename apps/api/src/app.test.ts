@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
-import { arrondi2, nombreJoursOuvres } from '@scolango/domain';
+import { arrondi2, decalerDateUnAn, nombreJoursOuvres } from '@scolango/domain';
 import { createPrismaClient, type PrismaClient } from '@scolango/db';
 import { buildApp } from './app.js';
 import { env } from './env.js';
@@ -3474,5 +3474,833 @@ describe('Phase 5 : finance', () => {
     expect(recuParent.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
     const recuAutreParent = await app.inject({ method: 'GET', url: `/api/finance/paiements/${paiementAya.id}/recu`, headers: auth(parent2) });
     expect(recuAutreParent.statusCode).toBe(403);
+  });
+});
+
+describe('Phase 6 : pilotage, clôture et réinscriptions', () => {
+  interface StatsMoyennesBody {
+    effectif: number;
+    evalues: number;
+    moyenne: number | null;
+    min: number | null;
+    max: number | null;
+    tauxReussite: number | null;
+    mentions: Record<string, number>;
+  }
+  interface StatistiquesBody {
+    annee: { id: string; libelle: string; dateDebut: string; dateFin: string; active: boolean; clotureeLe: string | null };
+    annees: Array<{ id: string; libelle: string; active: boolean; clotureeLe: string | null }>;
+    effectifs: {
+      total: number;
+      filles: number;
+      garcons: number;
+      parClasse: Array<{ classeId: string; nom: string; effectif: number; filles: number; garcons: number }>;
+    };
+    reussite: {
+      parPeriode: Array<StatsMoyennesBody & { periodeId: string; nom: string; ordre: number }>;
+      parClasse: Array<StatsMoyennesBody & { classeId: string; nom: string }>;
+      globale: StatsMoyennesBody;
+    };
+    finances: {
+      factureTotale: number;
+      remisesTotales: number;
+      montantDuTotal: number;
+      encaisse: number;
+      reste: number;
+      tauxRecouvrement: number;
+      parClasse: Array<{
+        classeId: string;
+        nom: string;
+        effectif: number;
+        facture: number;
+        remise: number;
+        montantDu: number;
+        encaisse: number;
+        reste: number;
+        tauxRecouvrement: number;
+      }>;
+      parMode: Array<{ mode: string; montant: number; nb: number }>;
+    };
+    assiduite: {
+      joursOuvres: number;
+      absences: number;
+      absencesJustifiees: number;
+      absencesNonJustifiees: number;
+      retards: number;
+      tauxPresence: number | null;
+      parClasse: Array<{ classeId: string; nom: string; absences: number; retards: number; tauxPresence: number | null }>;
+    };
+    discipline: { total: number; parType: Record<string, number> };
+    impayes: {
+      disponible: boolean;
+      total: number;
+      montant: number;
+      liste: Array<{
+        eleveId: string;
+        nom: string;
+        prenom: string;
+        classe: { id: string; nom: string } | null;
+        tuteur: { nom: string; prenom: string; telephone: string | null; lien: string } | null;
+        montantEchu: number;
+        soldeTotal: number;
+        joursRetardMax: number;
+        echeances: Array<{ libelle: string; dateLimite: string; reste: number; joursRetard: number }>;
+      }>;
+    };
+  }
+  interface ApercuEleve {
+    inscriptionId: string;
+    eleveId: string;
+    matricule: string;
+    nom: string;
+    prenom: string;
+    classe: { id: string; nom: string };
+    moyenneAnnuelle: number | null;
+    decisionProposee: 'admis' | 'passage_conditionnel' | 'redouble' | 'exclusion' | null;
+    reinscrire: boolean;
+    classeCibleId: string | null;
+  }
+  interface Apercu {
+    annee: { id: string; libelle: string; dateDebut: string; dateFin: string; active: boolean; clotureeLe: string | null };
+    anneeSuivante: { libelle: string; dateDebut: string; dateFin: string };
+    classesSuivantes: Array<{ sourceId: string; nom: string; niveau: string; ordre: number; serie: string | null }>;
+    periodes: Array<{
+      nom: string;
+      type: string;
+      ordre: number;
+      dateDebut: string | null;
+      dateFin: string | null;
+      dateLimiteSaisie: string | null;
+      coefficient: number;
+    }>;
+    eleves: ApercuEleve[];
+  }
+
+  it('expose des statistiques complètes et cohérentes avec la finance', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const res = await app.inject({ method: 'GET', url: '/api/pilotage/statistiques', headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as StatistiquesBody;
+
+    const active = body.annees.find((a) => a.active);
+    expect(active).toBeTruthy();
+    expect(body.annee.id).toBe(active!.id);
+    expect(body.annee.clotureeLe).toBeNull();
+
+    // Effectifs
+    expect(body.effectifs.total).toBeGreaterThanOrEqual(32);
+    expect(body.effectifs.filles + body.effectifs.garcons).toBe(body.effectifs.total);
+    expect(body.effectifs.parClasse.reduce((s, c) => s + c.effectif, 0)).toBe(body.effectifs.total);
+    const sixieme = body.effectifs.parClasse.find((c) => c.nom === '6e A');
+    expect(sixieme?.effectif).toBe(8);
+
+    // Réussite
+    expect(body.reussite.parPeriode).toHaveLength(3);
+    expect(body.reussite.parPeriode[0]).toMatchObject({ nom: '1er trimestre', ordre: 1 });
+
+    const trimestre1 = body.reussite.parPeriode[0]!;
+    expect(trimestre1.evalues).toBeGreaterThan(0);
+    expect(trimestre1.moyenne).toBeGreaterThanOrEqual(0);
+    expect(trimestre1.moyenne).toBeLessThanOrEqual(20);
+    expect(trimestre1.tauxReussite).toBeGreaterThanOrEqual(0);
+    expect(trimestre1.tauxReussite).toBeLessThanOrEqual(100);
+    expect(trimestre1.min).toBeLessThanOrEqual(trimestre1.max!);
+    expect(Object.values(trimestre1.mentions).reduce((s, n) => s + n, 0)).toBe(trimestre1.evalues);
+
+    // Troisième trimestre sans notes : évalués à 0, taux nul
+    expect(body.reussite.parPeriode[2]).toMatchObject({ evalues: 0, moyenne: null, tauxReussite: null });
+
+    expect(body.reussite.parClasse).toHaveLength(body.effectifs.parClasse.length);
+    const reussite6e = body.reussite.parClasse.find((c) => c.nom === '6e A');
+    expect(reussite6e?.effectif).toBe(8);
+    expect(reussite6e?.evalues).toBeGreaterThan(0);
+    expect(body.reussite.globale.evalues).toBeGreaterThan(0);
+    expect(body.reussite.globale.moyenne).toBeGreaterThanOrEqual(0);
+    expect(body.reussite.globale.moyenne).toBeLessThanOrEqual(20);
+
+    // Finances : cohérentes avec la situation des paiements
+    expect(body.finances.factureTotale).toBeGreaterThan(0);
+    expect(arrondi2(body.finances.factureTotale - body.finances.remisesTotales)).toBe(body.finances.montantDuTotal);
+    expect(body.finances.reste).toBeGreaterThanOrEqual(0);
+    expect(body.finances.tauxRecouvrement).toBeGreaterThanOrEqual(0);
+    expect(body.finances.tauxRecouvrement).toBeLessThanOrEqual(100);
+    expect(body.finances.parClasse.reduce((s, c) => s + c.facture, 0)).toBe(body.finances.factureTotale);
+    expect(body.finances.parClasse.reduce((s, c) => s + c.encaisse, 0)).toBe(body.finances.encaisse);
+    expect(body.finances.parMode.reduce((s, m) => s + m.montant, 0)).toBe(body.finances.encaisse);
+    expect(body.finances.parMode.every((m) => m.nb > 0 && m.montant > 0)).toBe(true);
+
+    const situation = await app.inject({ method: 'GET', url: '/api/finance/situation', headers: auth(directeur) });
+    expect(situation.statusCode).toBe(200);
+    const situationBody = situation.json() as {
+      statistiques: { effectif: number; factureTotale: number; remisesTotales: number; montantDuTotal: number; encaisse: number; reste: number; tauxRecouvrement: number };
+    };
+    expect(body.finances.factureTotale).toBe(situationBody.statistiques.factureTotale);
+    expect(body.finances.remisesTotales).toBe(situationBody.statistiques.remisesTotales);
+    expect(body.finances.montantDuTotal).toBe(situationBody.statistiques.montantDuTotal);
+    expect(body.finances.encaisse).toBe(situationBody.statistiques.encaisse);
+    expect(body.finances.reste).toBe(situationBody.statistiques.reste);
+    expect(body.finances.tauxRecouvrement).toBe(situationBody.statistiques.tauxRecouvrement);
+    expect(body.effectifs.total).toBe(situationBody.statistiques.effectif);
+
+    // Assiduité
+    expect(body.assiduite.joursOuvres).toBeGreaterThan(0);
+    expect(body.assiduite.absences).toBe(body.assiduite.absencesJustifiees + body.assiduite.absencesNonJustifiees);
+    expect(body.assiduite.tauxPresence).toBeGreaterThanOrEqual(0);
+    expect(body.assiduite.tauxPresence).toBeLessThanOrEqual(100);
+    expect(body.assiduite.parClasse).toHaveLength(body.effectifs.parClasse.length);
+
+    // Discipline
+    expect(body.discipline.total).toBe(Object.values(body.discipline.parType).reduce((s, n) => s + n, 0));
+
+    // Impayés à relancer
+    expect(body.impayes.disponible).toBe(true);
+    expect(body.impayes.liste).toHaveLength(body.impayes.total);
+    expect(body.impayes.total).toBeGreaterThan(0);
+    expect(arrondi2(body.impayes.montant)).toBe(arrondi2(body.impayes.liste.reduce((s, e) => s + e.montantEchu, 0)));
+    for (const ligne of body.impayes.liste) {
+      expect(ligne.montantEchu).toBeGreaterThan(0);
+      expect(ligne.echeances.length).toBeGreaterThan(0);
+      expect(ligne.soldeTotal).toBeGreaterThanOrEqual(0);
+      expect(ligne.joursRetardMax).toBeGreaterThan(0);
+      for (const echeance of ligne.echeances) {
+        expect(echeance.dateLimite < new Date().toISOString().slice(0, 10)).toBe(true);
+        expect(echeance.reste).toBeGreaterThan(0);
+      }
+    }
+    for (let i = 1; i < body.impayes.liste.length; i += 1) {
+      expect(body.impayes.liste[i - 1]!.montantEchu).toBeGreaterThanOrEqual(body.impayes.liste[i]!.montantEchu);
+    }
+  });
+
+  it('restreint les statistiques aux rôles habilités et refuse une année inconnue', async () => {
+    for (const email of ['admin@le-phare.ci', 'censeur@le-phare.ci', 'comptable@le-phare.ci']) {
+      const token = await jeton(email);
+      const res = await app.inject({ method: 'GET', url: '/api/pilotage/statistiques', headers: auth(token) });
+      expect(res.statusCode, email).toBe(200);
+    }
+    for (const email of ['secretaire@le-phare.ci', 'prof.maths@le-phare.ci', 'surveillant@le-phare.ci', 'parent1@le-phare.ci', 'eleve1@le-phare.ci']) {
+      const token = await jeton(email);
+      const res = await app.inject({ method: 'GET', url: '/api/pilotage/statistiques', headers: auth(token) });
+      expect(res.statusCode, email).toBe(403);
+    }
+    expect((await app.inject({ method: 'GET', url: '/api/pilotage/statistiques' })).statusCode).toBe(401);
+
+    const directeur = await jeton('directeur@le-phare.ci');
+    const inconnue = await app.inject({ method: 'GET', url: '/api/pilotage/statistiques?anneeId=inconnue', headers: auth(directeur) });
+    expect(inconnue.statusCode).toBe(404);
+    const sansAuth = await app.inject({ method: 'GET', url: '/api/pilotage/archives?anneeId=x' });
+    expect(sansAuth.statusCode).toBe(401);
+  });
+
+  it('sert les archives d’une année : classes, périodes et droit d’impression', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const comptable = await jeton('comptable@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const annee = await prisma.anneeScolaire.findFirstOrThrow({ where: { active: true }, select: { id: true } });
+
+    const res = await app.inject({ method: 'GET', url: `/api/pilotage/archives?anneeId=${annee.id}`, headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      annee: { id: string; libelle: string; active: boolean; clotureeLe: string | null };
+      peutImprimerBulletins: boolean;
+      classes: Array<{ id: string; nom: string; niveau: string; effectif: number }>;
+      periodes: Array<{ id: string; nom: string; ordre: number; verrouillee: boolean }>;
+    };
+    expect(body.annee.id).toBe(annee.id);
+    expect(body.annee.libelle).toBe('2025-2026');
+    expect(body.peutImprimerBulletins).toBe(true);
+    expect(body.classes.find((c) => c.nom === '6e A')).toMatchObject({ niveau: '6e', effectif: 8 });
+    expect(body.periodes.map((p) => p.ordre)).toEqual([1, 2, 3]);
+    expect(body.periodes[0]).toMatchObject({ nom: '1er trimestre', verrouillee: true });
+
+    const resComptable = await app.inject({ method: 'GET', url: `/api/pilotage/archives?anneeId=${annee.id}`, headers: auth(comptable) });
+    expect(resComptable.statusCode).toBe(200);
+    expect((resComptable.json() as { peutImprimerBulletins: boolean }).peutImprimerBulletins).toBe(false);
+
+    expect((await app.inject({ method: 'GET', url: `/api/pilotage/archives?anneeId=${annee.id}`, headers: auth(secretaire) })).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: '/api/pilotage/archives', headers: auth(directeur) })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/pilotage/archives?anneeId=inconnue', headers: auth(directeur) })).statusCode).toBe(404);
+  });
+
+  it('réinscrit un élève dans une année non clôturée et change sa classe', async () => {
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const prof = await jeton('prof.maths@le-phare.ci');
+    const annee = await prisma.anneeScolaire.findFirstOrThrow({
+      where: { active: true },
+      select: { id: true, ecoleId: true },
+    });
+    const classe6eA = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaireId: annee.id },
+      select: { id: true, niveauId: true },
+    });
+    const classe5eB = await prisma.classe.findFirstOrThrow({
+      where: { nom: '5e B', anneeScolaireId: annee.id },
+      select: { id: true },
+    });
+    const eleve = await prisma.eleve.findFirstOrThrow({
+      where: { nom: 'Kouadio', prenom: 'Aya', ecoleId: annee.ecoleId },
+      select: {
+        id: true,
+        inscriptions: {
+          where: { anneeScolaireId: annee.id },
+          select: { id: true, classeId: true },
+        },
+      },
+    });
+    const inscription = eleve.inscriptions[0]!;
+    expect(inscription.classeId).toBe(classe6eA.id);
+
+    let anneeTempId: string | null = null;
+    let classeTempId: string | null = null;
+    const libelleTemp = `P6-${Date.now()}`;
+    try {
+      // Options d'inscription
+      const options = await app.inject({ method: 'GET', url: `/api/eleves/${eleve.id}/inscription-options`, headers: auth(secretaire) });
+      expect(options.statusCode).toBe(200);
+      const optionsBody = options.json() as {
+        annees: Array<{ id: string; libelle: string; active: boolean; dejaInscrit: boolean; classes: Array<{ id: string; nom: string }> }>;
+      };
+      const active = optionsBody.annees.find((a) => a.id === annee.id)!;
+      expect(active.active).toBe(true);
+      expect(active.dejaInscrit).toBe(true);
+      expect(active.classes.map((c) => c.nom)).toContain('5e B');
+
+      // Changement de classe : 6e A → 5e B puis retour
+      const vers5e = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+        headers: auth(secretaire),
+        payload: { classeId: classe5eB.id },
+      });
+      expect(vers5e.statusCode).toBe(200);
+      expect(vers5e.json()).toMatchObject({ ok: true, inscriptionId: inscription.id, classe: { id: classe5eB.id, nom: '5e B' } });
+      const fiche = await app.inject({ method: 'GET', url: `/api/eleves/${eleve.id}`, headers: auth(secretaire) });
+      const ficheBody = fiche.json() as { inscriptions: Array<{ id: string; classe: { id: string; nom: string } }> };
+      expect(ficheBody.inscriptions.find((i) => i.id === inscription.id)?.classe).toMatchObject({ id: classe5eB.id, nom: '5e B' });
+
+      const retour = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+        headers: auth(secretaire),
+        payload: { classeId: classe6eA.id },
+      });
+      expect(retour.statusCode).toBe(200);
+      expect(retour.json()).toMatchObject({ ok: true, classe: { id: classe6eA.id, nom: '6e A' } });
+
+      // Même classe : succès sans changement
+      const meme = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+        headers: auth(secretaire),
+        payload: { classeId: classe6eA.id },
+      });
+      expect(meme.statusCode).toBe(200);
+
+      // Validations et permissions
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+            headers: auth(secretaire),
+            payload: { classeId: classe6eA.id },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/api/eleves/${eleve.id}/inscriptions/inconnue`,
+            headers: auth(secretaire),
+            payload: { classeId: classe5eB.id },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+            headers: auth(prof),
+            payload: { classeId: classe5eB.id },
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            method: 'PATCH',
+            url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+            headers: auth(secretaire),
+            payload: { classeId: '' },
+          })
+        ).statusCode,
+      ).toBe(400);
+
+      // Année future créée pour le test (non active, non clôturée)
+      const anneeTemp = await prisma.anneeScolaire.create({
+        data: {
+          ecoleId: annee.ecoleId,
+          libelle: libelleTemp,
+          dateDebut: new Date('2099-09-15T00:00:00.000Z'),
+          dateFin: new Date('2100-06-30T00:00:00.000Z'),
+          active: false,
+        },
+        select: { id: true },
+      });
+      anneeTempId = anneeTemp.id;
+      const classeTemp = await prisma.classe.create({
+        data: { ecoleId: annee.ecoleId, anneeScolaireId: anneeTemp.id, niveauId: classe6eA.niveauId, nom: '6e Test' },
+        select: { id: true },
+      });
+      classeTempId = classeTemp.id;
+
+      // Une classe d'une autre année est refusée (changement de classe et réinscription)
+      const mauvaiseClasse = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleve.id}/inscriptions/${inscription.id}`,
+        headers: auth(secretaire),
+        payload: { classeId: classeTemp.id },
+      });
+      expect(mauvaiseClasse.statusCode).toBe(400);
+      expect(mauvaiseClasse.json()).toMatchObject({ error: { code: 'CLASSE_INVALIDE' } });
+
+      const inscriptionDejaLa = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleve.id}/inscriptions`,
+        headers: auth(secretaire),
+        payload: { anneeScolaireId: annee.id, classeId: classe6eA.id },
+      });
+      expect(inscriptionDejaLa.statusCode).toBe(409);
+      expect(inscriptionDejaLa.json()).toMatchObject({ error: { code: 'ELEVE_DEJA_INSCRIT' } });
+
+      const anneeInconnue = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleve.id}/inscriptions`,
+        headers: auth(secretaire),
+        payload: { anneeScolaireId: 'inconnue', classeId: classe6eA.id },
+      });
+      expect(anneeInconnue.statusCode).toBe(400);
+
+      const classeHorsAnnee = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleve.id}/inscriptions`,
+        headers: auth(secretaire),
+        payload: { anneeScolaireId: anneeTemp.id, classeId: classe6eA.id },
+      });
+      expect(classeHorsAnnee.statusCode).toBe(400);
+      expect(classeHorsAnnee.json()).toMatchObject({ error: { code: 'CLASSE_INVALIDE' } });
+
+      // Réinscription dans l'année future
+      const reinscription = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleve.id}/inscriptions`,
+        headers: auth(secretaire),
+        payload: { anneeScolaireId: anneeTemp.id, classeId: classeTemp.id, dateEntree: '2099-09-15' },
+      });
+      expect(reinscription.statusCode).toBe(201);
+      const reinscriptionBody = reinscription.json() as { inscriptionId: string; statut: string; classe: string; annee: string };
+      expect(reinscriptionBody).toMatchObject({ statut: 'actif', classe: '6e Test', annee: libelleTemp });
+
+      const enBase = await prisma.inscription.findUniqueOrThrow({
+        where: { id: reinscriptionBody.inscriptionId },
+        select: { eleveId: true, anneeScolaireId: true, classeId: true, dateEntree: true },
+      });
+      expect(enBase).toMatchObject({ eleveId: eleve.id, anneeScolaireId: anneeTemp.id, classeId: classeTemp.id });
+      expect(enBase.dateEntree.toISOString().slice(0, 10)).toBe('2099-09-15');
+
+      // Doublon dans la nouvelle année
+      const doublon = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleve.id}/inscriptions`,
+        headers: auth(secretaire),
+        payload: { anneeScolaireId: anneeTemp.id, classeId: classeTemp.id },
+      });
+      expect(doublon.statusCode).toBe(409);
+      expect(doublon.json()).toMatchObject({ error: { code: 'ELEVE_DEJA_INSCRIT' } });
+
+      // Année clôturée : ni réinscription ni changement de classe
+      await prisma.anneeScolaire.update({ where: { id: anneeTemp.id }, data: { clotureeLe: new Date() } });
+      const cloturePatch = await app.inject({
+        method: 'PATCH',
+        url: `/api/eleves/${eleve.id}/inscriptions/${reinscriptionBody.inscriptionId}`,
+        headers: auth(secretaire),
+        payload: { classeId: classeTemp.id },
+      });
+      expect(cloturePatch.statusCode).toBe(409);
+      expect(cloturePatch.json()).toMatchObject({ error: { code: 'ANNEE_CLOTUREE' } });
+      const cloturePost = await app.inject({
+        method: 'POST',
+        url: `/api/eleves/${eleve.id}/inscriptions`,
+        headers: auth(secretaire),
+        payload: { anneeScolaireId: anneeTemp.id, classeId: classeTemp.id },
+      });
+      expect(cloturePost.statusCode).toBe(409);
+      expect(cloturePost.json()).toMatchObject({ error: { code: 'ANNEE_CLOTUREE' } });
+    } finally {
+      if (anneeTempId) await prisma.inscription.deleteMany({ where: { anneeScolaireId: anneeTempId } });
+      if (classeTempId) await prisma.classe.deleteMany({ where: { id: classeTempId } });
+      if (anneeTempId) await prisma.anneeScolaire.deleteMany({ where: { id: anneeTempId } });
+      await prisma.inscription.update({ where: { id: inscription.id }, data: { classeId: classe6eA.id } });
+    }
+  });
+
+  it('prépare puis clôture l’année : archive, cloning, réinscriptions et bulletins réimprimables', async () => {
+    const admin = await jeton('admin@le-phare.ci');
+    const directeur = await jeton('directeur@le-phare.ci');
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    const censeur = await jeton('censeur@le-phare.ci');
+    const comptable = await jeton('comptable@le-phare.ci');
+
+    const ancienne = await prisma.anneeScolaire.findFirstOrThrow({
+      where: { active: true },
+      select: { id: true, ecoleId: true, libelle: true, dateDebut: true, dateFin: true },
+    });
+    const inscriptionsAvant = await prisma.inscription.findMany({
+      where: { anneeScolaireId: ancienne.id },
+      select: { id: true, statut: true, dateSortie: true, motif: true, decisionFinAnnee: true },
+    });
+    const classesAvant = await prisma.classe.findMany({
+      where: { anneeScolaireId: ancienne.id },
+      orderBy: { nom: 'asc' },
+      select: {
+        id: true,
+        nom: true,
+        classeMatieres: { select: { id: true } },
+        fraisScolaires: {
+          select: {
+            montantInscription: true,
+            montantScolarite: true,
+            echeances: {
+              orderBy: { ordre: 'asc' },
+              select: { ordre: true, montant: true, dateLimite: true, libelle: true },
+            },
+          },
+        },
+      },
+    });
+    const periodesAvant = await prisma.periode.findMany({
+      where: { anneeScolaireId: ancienne.id },
+      orderBy: { ordre: 'asc' },
+      select: { id: true, nom: true, ordre: true, dateDebut: true, dateFin: true, dateLimiteSaisie: true },
+    });
+    const nbActifsAvant = inscriptionsAvant.filter((i) => i.statut === 'actif').length;
+
+    let nouvelleAnneeId: string | null = null;
+    try {
+      // Permissions
+      expect((await app.inject({ method: 'GET', url: '/api/pilotage/cloture/apercu', headers: auth(secretaire) })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url: '/api/pilotage/cloture/apercu', headers: auth(censeur) })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'GET', url: '/api/pilotage/cloture/apercu' })).statusCode).toBe(401);
+
+      // Aperçu
+      const apercuRes = await app.inject({ method: 'GET', url: '/api/pilotage/cloture/apercu', headers: auth(directeur) });
+      expect(apercuRes.statusCode).toBe(200);
+      const apercu = apercuRes.json() as Apercu;
+      expect(apercu.annee).toMatchObject({ id: ancienne.id, libelle: '2025-2026', active: true, clotureeLe: null });
+      expect(apercu.anneeSuivante).toEqual({ libelle: '2026-2027', dateDebut: '2026-09-15', dateFin: '2027-06-30' });
+      expect(apercu.classesSuivantes.map((c) => c.nom).sort()).toEqual(classesAvant.map((c) => c.nom).sort());
+      expect(apercu.classesSuivantes.every((c) => c.sourceId && c.nom)).toBe(true);
+      expect(apercu.periodes).toHaveLength(periodesAvant.length);
+      expect(apercu.periodes[0]).toMatchObject({ nom: '1er trimestre', ordre: 1, dateDebut: '2026-10-01', dateFin: '2026-12-19' });
+      expect(apercu.periodes[0]!.dateLimiteSaisie).toBe('2026-12-19');
+      expect(apercu.eleves).toHaveLength(nbActifsAvant);
+
+      const classe6eA = classesAvant.find((c) => c.nom === '6e A')!;
+      const classe5eB = classesAvant.find((c) => c.nom === '5e B')!;
+      const classeTleD = classesAvant.find((c) => c.nom === 'Tle D')!;
+      const eleves6e = apercu.eleves.filter((e) => e.classe.id === classe6eA.id);
+      expect(eleves6e).toHaveLength(8);
+      for (const e of eleves6e) {
+        if (e.decisionProposee === 'admis' || e.decisionProposee === 'passage_conditionnel') {
+          expect(e.reinscrire).toBe(true);
+          expect(e.classeCibleId).toBe(classe5eB.id);
+        } else if (e.decisionProposee === 'redouble') {
+          expect(e.reinscrire).toBe(true);
+          expect(e.classeCibleId).toBe(classe6eA.id);
+        } else if (e.decisionProposee === 'exclusion') {
+          expect(e.reinscrire).toBe(false);
+          expect(e.classeCibleId).toBeNull();
+        }
+      }
+      // Aucune classe au niveau suivant de la Tle D : seuls les redoublants sont réinscrits
+      for (const e of apercu.eleves.filter((x) => x.classe.id === classeTleD.id)) {
+        if (e.decisionProposee === 'redouble') {
+          expect(e.classeCibleId).toBe(classeTleD.id);
+          expect(e.reinscrire).toBe(true);
+        } else {
+          expect(e.reinscrire).toBe(false);
+          expect(e.classeCibleId).toBeNull();
+        }
+      }
+      // Moyenne annuelle et décision cohérentes
+      for (const e of apercu.eleves) {
+        if (e.moyenneAnnuelle === null) expect(e.decisionProposee).toBeNull();
+        else {
+          expect(e.moyenneAnnuelle).toBeGreaterThanOrEqual(0);
+          expect(e.moyenneAnnuelle).toBeLessThanOrEqual(20);
+          expect(e.decisionProposee).toBeTruthy();
+        }
+      }
+
+      // Payload : 6e A → 4 admis en 5e B, 1 redoublant en 6e A, 1 exclusion, 1 admis non réinscrit, 1 décision manuelle ;
+      // les autres classes ne sont pas réinscrites ; la Tle D est diplômée.
+      const elevesPayload = apercu.eleves.map((e) => {
+        if (e.classe.id === classe6eA.id) {
+          const index = eleves6e.findIndex((x) => x.inscriptionId === e.inscriptionId);
+          if (index < 4) return { inscriptionId: e.inscriptionId, decision: 'admis' as const, reinscrire: true, classeCibleId: classe5eB.id };
+          if (index === 4) return { inscriptionId: e.inscriptionId, decision: 'redouble' as const, reinscrire: true, classeCibleId: classe6eA.id };
+          if (index === 5) return { inscriptionId: e.inscriptionId, decision: 'exclusion' as const, reinscrire: false, classeCibleId: null };
+          if (index === 6) return { inscriptionId: e.inscriptionId, decision: 'admis' as const, reinscrire: false, classeCibleId: null };
+          return { inscriptionId: e.inscriptionId, decision: null, reinscrire: false, classeCibleId: null };
+        }
+        if (e.classe.id === classeTleD.id) {
+          return { inscriptionId: e.inscriptionId, decision: 'admis' as const, reinscrire: false, classeCibleId: null };
+        }
+        return { inscriptionId: e.inscriptionId, decision: 'passage_conditionnel' as const, reinscrire: false, classeCibleId: null };
+      });
+
+      const poster = (token: string, payload: unknown) =>
+        app.inject({ method: 'POST', url: '/api/pilotage/cloture', headers: auth(token), payload: payload as Record<string, unknown> });
+
+      // Refus sans rien modifier
+      expect((await poster(secretaire, { anneeSuivante: apercu.anneeSuivante, eleves: [] })).statusCode).toBe(403);
+      expect((await poster(censeur, { anneeSuivante: apercu.anneeSuivante, eleves: [] })).statusCode).toBe(403);
+
+      const libelleExistant = await poster(admin, {
+        anneeSuivante: { libelle: '2025-2026', dateDebut: '2026-09-15', dateFin: '2027-06-30' },
+        eleves: [],
+      });
+      expect(libelleExistant.statusCode).toBe(409);
+      expect(libelleExistant.json()).toMatchObject({ error: { code: 'ANNEE_EXISTANTE' } });
+
+      const sansClasse = await poster(admin, {
+        anneeSuivante: apercu.anneeSuivante,
+        eleves: [{ inscriptionId: elevesPayload[0]!.inscriptionId, decision: 'admis', reinscrire: true }],
+      });
+      expect(sansClasse.statusCode).toBe(400);
+      expect(sansClasse.json()).toMatchObject({ error: { code: 'VALIDATION' } });
+
+      const classeSansReinscription = await poster(admin, {
+        anneeSuivante: apercu.anneeSuivante,
+        eleves: [{ inscriptionId: elevesPayload[0]!.inscriptionId, reinscrire: false, classeCibleId: classe5eB.id }],
+      });
+      expect(classeSansReinscription.statusCode).toBe(400);
+
+      const eleveEnDouble = await poster(admin, {
+        anneeSuivante: apercu.anneeSuivante,
+        eleves: [
+          { inscriptionId: elevesPayload[0]!.inscriptionId, reinscrire: false },
+          { inscriptionId: elevesPayload[0]!.inscriptionId, reinscrire: false },
+        ],
+      });
+      expect(eleveEnDouble.statusCode).toBe(400);
+
+      const datesInversees = await poster(admin, {
+        anneeSuivante: { libelle: '2026-2027', dateDebut: '2027-06-30', dateFin: '2026-09-15' },
+        eleves: [],
+      });
+      expect(datesInversees.statusCode).toBe(400);
+
+      const inscriptionInconnue = await poster(admin, {
+        anneeSuivante: apercu.anneeSuivante,
+        eleves: [{ inscriptionId: 'inconnue', decision: 'admis', reinscrire: false }],
+      });
+      expect(inscriptionInconnue.statusCode).toBe(400);
+      expect(inscriptionInconnue.json()).toMatchObject({ error: { code: 'INSCRIPTION_INVALIDE' } });
+
+      const classeInconnue = await poster(admin, {
+        anneeSuivante: apercu.anneeSuivante,
+        eleves: [{ inscriptionId: elevesPayload[0]!.inscriptionId, decision: 'admis', reinscrire: true, classeCibleId: 'inconnue' }],
+      });
+      expect(classeInconnue.statusCode).toBe(400);
+      expect(classeInconnue.json()).toMatchObject({ error: { code: 'CLASSE_INVALIDE' } });
+
+      // Rien n'a bougé
+      expect((await prisma.anneeScolaire.findUniqueOrThrow({ where: { id: ancienne.id }, select: { active: true, clotureeLe: true } }))).toMatchObject({ active: true, clotureeLe: null });
+      expect(await prisma.anneeScolaire.count({ where: { ecoleId: ancienne.ecoleId, libelle: '2026-2027' } })).toBe(0);
+
+      // Clôture effective
+      const cloture = await poster(directeur, { anneeSuivante: apercu.anneeSuivante, eleves: elevesPayload });
+      expect(cloture.statusCode).toBe(201);
+      const resultat = cloture.json() as {
+        anneeCloturee: { id: string; libelle: string };
+        anneeSuivante: { id: string; libelle: string; dateDebut: string; dateFin: string };
+        classesClonnees: number;
+        periodesCreees: number;
+        reinscrits: number;
+        nonReinscrits: number;
+      };
+      nouvelleAnneeId = resultat.anneeSuivante.id;
+      expect(resultat.anneeCloturee).toEqual({ id: ancienne.id, libelle: '2025-2026' });
+      expect(resultat.anneeSuivante).toMatchObject({ libelle: '2026-2027', dateDebut: '2026-09-15', dateFin: '2027-06-30' });
+      expect(resultat.classesClonnees).toBe(classesAvant.length);
+      expect(resultat.periodesCreees).toBe(periodesAvant.length);
+      expect(resultat.reinscrits).toBe(5);
+      expect(resultat.nonReinscrits).toBe(elevesPayload.length - 5);
+
+      // Années
+      expect(await prisma.anneeScolaire.findUniqueOrThrow({ where: { id: ancienne.id }, select: { active: true, clotureeLe: true } })).toMatchObject({ active: false });
+      const clotureeLe = (await prisma.anneeScolaire.findUniqueOrThrow({ where: { id: ancienne.id }, select: { clotureeLe: true } })).clotureeLe;
+      expect(clotureeLe).not.toBeNull();
+      const nouvelle = await prisma.anneeScolaire.findUniqueOrThrow({
+        where: { id: nouvelleAnneeId },
+        select: { active: true, libelle: true, dateDebut: true, dateFin: true },
+      });
+      expect(nouvelle).toMatchObject({ active: true, libelle: '2026-2027' });
+      expect(nouvelle.dateDebut.toISOString().slice(0, 10)).toBe('2026-09-15');
+      expect(nouvelle.dateFin.toISOString().slice(0, 10)).toBe('2027-06-30');
+
+      // Classes, matières, frais et échéances clonés (dates +1 an)
+      const classesNouvelles = await prisma.classe.findMany({
+        where: { anneeScolaireId: nouvelleAnneeId },
+        orderBy: { nom: 'asc' },
+        select: {
+          id: true,
+          nom: true,
+          niveauId: true,
+          classeMatieres: { select: { matiereId: true, coefficient: true, enseignantId: true } },
+          fraisScolaires: {
+            select: {
+              montantInscription: true,
+              montantScolarite: true,
+              echeances: { orderBy: { ordre: 'asc' }, select: { ordre: true, libelle: true, montant: true, dateLimite: true } },
+            },
+          },
+        },
+      });
+      expect(classesNouvelles.map((c) => c.nom)).toEqual(classesAvant.map((c) => c.nom));
+      for (const [index, avant] of classesAvant.entries()) {
+        const apres = classesNouvelles[index]!;
+        expect(apres.classeMatieres).toHaveLength(avant.classeMatieres.length);
+        expect(apres.fraisScolaires).toHaveLength(avant.fraisScolaires.length);
+        const fraisAvant = avant.fraisScolaires[0]!;
+        const fraisApres = apres.fraisScolaires[0]!;
+        expect(Number(fraisApres.montantInscription)).toBe(Number(fraisAvant.montantInscription));
+        expect(Number(fraisApres.montantScolarite)).toBe(Number(fraisAvant.montantScolarite));
+        expect(fraisApres.echeances).toHaveLength(fraisAvant.echeances.length);
+        for (const [i, echeanceAvant] of fraisAvant.echeances.entries()) {
+          const echeanceApres = fraisApres.echeances[i]!;
+          expect(echeanceApres.ordre).toBe(echeanceAvant.ordre);
+          expect(echeanceApres.libelle).toBe(echeanceAvant.libelle);
+          expect(Number(echeanceApres.montant)).toBe(Number(echeanceAvant.montant));
+          expect(echeanceApres.dateLimite.toISOString().slice(0, 10)).toBe(
+            decalerDateUnAn(echeanceAvant.dateLimite).toISOString().slice(0, 10),
+          );
+        }
+      }
+
+      // Périodes clonées, non verrouillées
+      const periodesNouvelles = await prisma.periode.findMany({
+        where: { anneeScolaireId: nouvelleAnneeId },
+        orderBy: { ordre: 'asc' },
+        select: { nom: true, ordre: true, dateDebut: true, dateFin: true, verrouillee: true, coefficient: true },
+      });
+      expect(periodesNouvelles).toHaveLength(periodesAvant.length);
+      expect(periodesNouvelles[0]).toMatchObject({ nom: '1er trimestre', ordre: 1, verrouillee: false });
+      expect(periodesNouvelles[0]!.dateDebut!.toISOString().slice(0, 10)).toBe('2026-10-01');
+
+      // Inscriptions de l'année suivante
+      const inscriptionsNouvelles = await prisma.inscription.findMany({
+        where: { anneeScolaireId: nouvelleAnneeId },
+        select: { eleveId: true, statut: true, dateEntree: true, classe: { select: { nom: true } } },
+      });
+      expect(inscriptionsNouvelles).toHaveLength(5);
+      expect(inscriptionsNouvelles.every((i) => i.statut === 'actif')).toBe(true);
+      expect(inscriptionsNouvelles.every((i) => i.dateEntree.toISOString().slice(0, 10) === '2026-09-15')).toBe(true);
+      expect(inscriptionsNouvelles.filter((i) => i.classe.nom === '5e B')).toHaveLength(4);
+      expect(inscriptionsNouvelles.filter((i) => i.classe.nom === '6e A')).toHaveLength(1);
+
+      // Décisions archivées et statuts de sortie
+      const inscriptionsAnciennes = await prisma.inscription.findMany({
+        where: { anneeScolaireId: ancienne.id },
+        select: { id: true, statut: true, dateSortie: true, motif: true, decisionFinAnnee: true },
+      });
+      const parId = new Map(inscriptionsAnciennes.map((i) => [i.id, i]));
+      const exclu = elevesPayload.find((e) => e.decision === 'exclusion')!;
+      expect(parId.get(exclu.inscriptionId)).toMatchObject({ statut: 'exclu', decisionFinAnnee: 'exclusion' });
+      expect(parId.get(exclu.inscriptionId)!.dateSortie?.toISOString().slice(0, 10)).toBe('2026-06-30');
+      expect(parId.get(exclu.inscriptionId)!.motif).toBeTruthy();
+
+      const nbTle = apercu.eleves.filter((e) => e.classe.id === classeTleD.id).length;
+      const diplomes = inscriptionsAnciennes.filter((i) => i.statut === 'diplome');
+      expect(diplomes).toHaveLength(nbTle);
+      expect(diplomes.every((i) => i.decisionFinAnnee === 'admis' && i.dateSortie !== null && i.motif)).toBe(true);
+
+      const admisPartiIndex = 6;
+      const admisParti = eleves6e[admisPartiIndex]!;
+      expect(parId.get(admisParti.inscriptionId)).toMatchObject({ statut: 'actif', decisionFinAnnee: 'admis' });
+      const redoublant = eleves6e[4]!;
+      expect(parId.get(redoublant.inscriptionId)).toMatchObject({ statut: 'actif', decisionFinAnnee: 'redouble' });
+
+      // Le nouvel aperçu décrit l'année suivante
+      const apercuApres = await app.inject({ method: 'GET', url: '/api/pilotage/cloture/apercu', headers: auth(directeur) });
+      expect(apercuApres.statusCode).toBe(200);
+      const apres = apercuApres.json() as Apercu;
+      expect(apres.annee).toMatchObject({ id: nouvelleAnneeId, libelle: '2026-2027' });
+      expect(apres.anneeSuivante.libelle).toBe('2027-2028');
+      expect(apres.eleves).toHaveLength(5);
+      expect(apres.eleves.every((e) => e.moyenneAnnuelle === null && e.decisionProposee === null)).toBe(true);
+      expect(apres.eleves.filter((e) => e.classe.nom === '5e B')).toHaveLength(4);
+
+      // Archives de l'année clôturée + bulletin réimprimable
+      const archives = await app.inject({ method: 'GET', url: `/api/pilotage/archives?anneeId=${ancienne.id}`, headers: auth(directeur) });
+      expect(archives.statusCode).toBe(200);
+      const corpsArchives = archives.json() as {
+        annee: { id: string; clotureeLe: string | null };
+        peutImprimerBulletins: boolean;
+        classes: Array<{ id: string; nom: string; effectif: number }>;
+        periodes: Array<{ id: string; nom: string }>;
+      };
+      expect(corpsArchives.annee.clotureeLe).not.toBeNull();
+      expect(corpsArchives.peutImprimerBulletins).toBe(true);
+      expect(corpsArchives.classes.find((c) => c.id === classe6eA.id)?.effectif).toBe(7);
+      expect(corpsArchives.periodes).toHaveLength(periodesAvant.length);
+
+      const archivesComptable = await app.inject({ method: 'GET', url: `/api/pilotage/archives?anneeId=${ancienne.id}`, headers: auth(comptable) });
+      expect(archivesComptable.statusCode).toBe(200);
+      expect((archivesComptable.json() as { peutImprimerBulletins: boolean }).peutImprimerBulletins).toBe(false);
+
+      const bulletinPdf = await app.inject({
+        method: 'GET',
+        url: `/api/bulletins/classe/${classe6eA.id}/pdf?periodeId=${periodesAvant[0]!.id}`,
+        headers: auth(directeur),
+      });
+      expect(bulletinPdf.statusCode).toBe(200);
+      expect(bulletinPdf.headers['content-type']).toContain('application/pdf');
+      expect(bulletinPdf.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
+
+      // Statistiques de l'année archivée (les élèves sortis ne comptent plus dans l'effectif actif)
+      const statsArchivees = await app.inject({ method: 'GET', url: `/api/pilotage/statistiques?anneeId=${ancienne.id}`, headers: auth(directeur) });
+      expect(statsArchivees.statusCode).toBe(200);
+      const corpsArchive = statsArchivees.json() as StatistiquesBody;
+      expect(corpsArchive.annee).toMatchObject({ id: ancienne.id, active: false });
+      expect(corpsArchive.effectifs.total).toBe(nbActifsAvant - nbTle - 1);
+      expect(corpsArchive.impayes.disponible).toBe(false);
+      expect(corpsArchive.impayes.liste).toHaveLength(0);
+      const reussite6eArchivee = corpsArchive.reussite.parClasse.find((c) => c.classeId === classe6eA.id);
+      expect(reussite6eArchivee?.effectif).toBe(7);
+      expect(reussite6eArchivee?.evalues).toBeGreaterThan(0);
+    } finally {
+      if (nouvelleAnneeId) {
+        const frais = await prisma.fraisScolaire.findMany({ where: { anneeScolaireId: nouvelleAnneeId }, select: { id: true } });
+        const classesNouvelles = await prisma.classe.findMany({ where: { anneeScolaireId: nouvelleAnneeId }, select: { id: true } });
+        await prisma.inscription.deleteMany({ where: { anneeScolaireId: nouvelleAnneeId } });
+        await prisma.echeance.deleteMany({ where: { fraisScolaireId: { in: frais.map((f) => f.id) } } });
+        await prisma.fraisScolaire.deleteMany({ where: { anneeScolaireId: nouvelleAnneeId } });
+        await prisma.classeMatiere.deleteMany({ where: { classeId: { in: classesNouvelles.map((c) => c.id) } } });
+        await prisma.classe.deleteMany({ where: { anneeScolaireId: nouvelleAnneeId } });
+        await prisma.periode.deleteMany({ where: { anneeScolaireId: nouvelleAnneeId } });
+        await prisma.anneeScolaire.deleteMany({ where: { id: nouvelleAnneeId } });
+      }
+      await prisma.anneeScolaire.updateMany({ where: { id: ancienne.id }, data: { active: true, clotureeLe: null } });
+      for (const avant of inscriptionsAvant) {
+        await prisma.inscription.update({
+          where: { id: avant.id },
+          data: { statut: avant.statut, dateSortie: avant.dateSortie, motif: avant.motif, decisionFinAnnee: avant.decisionFinAnnee },
+        });
+      }
+    }
   });
 });

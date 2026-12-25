@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { ArrowUpRight, Plus, Search, Upload, Users } from 'lucide-react';
 import { can } from '@scolango/domain';
 import { useAuth } from '@/lib/auth';
-import { useClasses, useEleves } from '@/lib/queries';
+import { useAnneesEleves, useClasses, useClassesAnnee, useEleves } from '@/lib/queries';
 import { nomComplet, libelleStatutInscription } from '@/lib/format';
 import {
   Avatar,
@@ -31,6 +31,7 @@ export function ElevesPage() {
   const [recherche, setRecherche] = useState('');
   const [rechercheDifferee, setRechercheDifferee] = useState('');
   const [classeId, setClasseId] = useState('');
+  const [anneeId, setAnneeId] = useState('');
 
   useEffect(() => {
     const minuteur = setTimeout(() => {
@@ -40,15 +41,23 @@ export function ElevesPage() {
     return () => clearTimeout(minuteur);
   }, [recherche]);
 
+  const { data: annees } = useAnneesEleves();
   const { data: classes } = useClasses();
+  const { data: classesAnnee } = useClassesAnnee(anneeId || null);
+  const listeClasses = anneeId ? (classesAnnee?.data ?? []) : (classes?.data ?? []);
+  const anneeCourante = annees?.annees.find((a) => a.active) ?? null;
+  const anneeChoisie = anneeId ? (annees?.annees.find((a) => a.id === anneeId) ?? null) : anneeCourante;
+  const autresAnnees = (annees?.annees ?? []).filter((a) => !a.active);
   const { data, isLoading, isError, refetch, isFetching } = useEleves({
     page,
     pageSize: TAILLE_PAGE,
     search: rechercheDifferee || undefined,
     classeId: classeId || undefined,
+    anneeScolaireId: anneeId || undefined,
   });
 
   const total = data?.pagination.total ?? 0;
+  const libelleAnnee = anneeChoisie ? `${anneeChoisie.active ? 'l’année en cours' : `l’année ${anneeChoisie.libelle}`}${anneeChoisie.active ? ` (${anneeChoisie.libelle})` : anneeChoisie.clotureeLe ? ' (archivée)' : ''}` : 'l’année active';
 
   return (
     <div>
@@ -58,8 +67,8 @@ export function ElevesPage() {
         description={
           data
             ? rechercheDifferee
-              ? `${total} élève${total > 1 ? 's' : ''} pour « ${rechercheDifferee} »`
-              : `${total} élèves inscrits sur l’année active`
+              ? `${total} élève${total > 1 ? 's' : ''} pour « ${rechercheDifferee} »${anneeId ? ` — ${libelleAnnee}` : ''}`
+              : `${total} élève${total > 1 ? 's' : ''} inscrit${total > 1 ? 's' : ''} sur ${libelleAnnee}`
             : 'Chargement de la liste…'
         }
         actions={
@@ -93,6 +102,29 @@ export function ElevesPage() {
             />
           </div>
 
+          {autresAnnees.length > 0 ? (
+            <div className="w-full sm:w-52">
+              <Select
+                aria-label="Filtrer par année scolaire"
+                value={anneeId}
+                onChange={(e) => {
+                  setAnneeId(e.target.value);
+                  setClasseId('');
+                  setPage(1);
+                }}
+                className="h-9"
+              >
+                <option value="">{anneeCourante ? `${anneeCourante.libelle} · en cours` : 'Année en cours'}</option>
+                {autresAnnees.map((annee) => (
+                  <option key={annee.id} value={annee.id}>
+                    {annee.libelle}
+                    {annee.clotureeLe ? ' · clôturée' : ''}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
+
           <div className="w-full sm:w-48">
             <Select
               aria-label="Filtrer par classe"
@@ -104,7 +136,7 @@ export function ElevesPage() {
               className="h-9"
             >
               <option value="">Toutes les classes</option>
-              {classes?.data.map((classe) => (
+              {listeClasses.map((classe) => (
                 <option key={classe.id} value={classe.id}>
                   {classe.nom}
                 </option>
@@ -173,8 +205,8 @@ export function ElevesPage() {
                 icon={Users}
                 title="Aucun élève trouvé"
                 description={
-                  rechercheDifferee || classeId
-                    ? 'Modifiez la recherche ou le filtre de classe.'
+                  rechercheDifferee || classeId || anneeId
+                    ? 'Modifiez la recherche, la classe ou l’année.'
                     : 'Les élèves importés ou inscrits apparaîtront ici.'
                 }
               />

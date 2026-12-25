@@ -105,6 +105,9 @@ const ACTIONS_AUDIT: Record<string, string> = {
   'finance.remise.modifier': 'Modification d’une remise',
   'finance.frais.modifier': 'Modification des frais d’une classe',
   'paiements.import': 'Import de paiements',
+  'annee.cloturer': 'Clôture d’année scolaire',
+  'eleve.inscrire': 'Réinscription d’un élève',
+  'eleve.changer_classe': 'Changement de classe',
 };
 
 const LIBELLES_STATUT_PRESENCE: Record<string, string> = {

@@ -2,12 +2,15 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@scolango/db';
 import {
   analyserImportEleves,
+  changerClasseSchema,
   changerStatutInscriptionSchema,
   creerEleveSchema,
+  creerInscriptionSchema,
   elevesQuerySchema,
   formatMatricule,
   idParamSchema,
   importElevesSchema,
+  inscriptionParamsSchema,
   modifierEleveSchema,
   montantDu,
   montantFacture,
@@ -16,7 +19,7 @@ import {
   totalPaye,
   type CreerEleveInput,
 } from '@scolango/domain';
-import { badRequest, notFound } from '../lib/errors.js';
+import { AppError, badRequest, notFound } from '../lib/errors.js';
 import { journaliser } from '../lib/audit.js';
 import { parseOrThrow } from '../lib/validation.js';
 
@@ -763,4 +766,207 @@ export async function elevesRoutes(app: FastifyInstance): Promise<void> {
       compteurs: eleve._count,
     };
   });
+
+  // ─── Années scolaires (sélecteur de la liste des élèves) ──────────────────
+
+  app.get('/annees', { preHandler: [app.requirePermission('eleves.lire')] }, async (request) => {
+    const auth = request.authUser!;
+    const annees = await app.prisma.anneeScolaire.findMany({
+      where: { ecoleId: auth.ecoleId },
+      orderBy: { dateDebut: 'desc' },
+      select: { id: true, libelle: true, active: true, clotureeLe: true, dateDebut: true, dateFin: true },
+    });
+    return {
+      annees: annees.map((annee) => ({
+        id: annee.id,
+        libelle: annee.libelle,
+        active: annee.active,
+        clotureeLe: annee.clotureeLe,
+        dateDebut: annee.dateDebut,
+        dateFin: annee.dateFin,
+      })),
+    };
+  });
+
+  // ─── Inscriptions : options, réinscription, changement de classe (P6) ─────
+
+  // Années et classes proposables pour une nouvelle inscription de l'élève
+  app.get(
+    '/:id/inscription-options',
+    { preHandler: [app.requirePermission('eleves.lire')] },
+    async (request) => {
+      const auth = request.authUser!;
+      const { id } = parseOrThrow(idParamSchema, request.params);
+      const eleve = await app.prisma.eleve.findFirst({
+        where: { id, ecoleId: auth.ecoleId },
+        select: { id: true, inscriptions: { select: { anneeScolaireId: true } } },
+      });
+      if (!eleve) throw notFound('Élève introuvable.');
+      const dejaInscrit = new Set(eleve.inscriptions.map((i) => i.anneeScolaireId));
+      const annees = await app.prisma.anneeScolaire.findMany({
+        where: { ecoleId: auth.ecoleId },
+        orderBy: { dateDebut: 'desc' },
+        select: {
+          id: true,
+          libelle: true,
+          active: true,
+          clotureeLe: true,
+          dateDebut: true,
+          dateFin: true,
+          classes: {
+            orderBy: [{ niveau: { ordre: 'asc' } }, { nom: 'asc' }],
+            select: {
+              id: true,
+              nom: true,
+              niveau: { select: { libelle: true } },
+              serie: { select: { code: true } },
+            },
+          },
+        },
+      });
+      return {
+        annees: annees.map((annee) => ({
+          id: annee.id,
+          libelle: annee.libelle,
+          active: annee.active,
+          clotureeLe: annee.clotureeLe,
+          dateDebut: annee.dateDebut,
+          dateFin: annee.dateFin,
+          dejaInscrit: dejaInscrit.has(annee.id),
+          classes: annee.classes.map((c) => ({
+            id: c.id,
+            nom: c.nom,
+            niveau: c.niveau.libelle,
+            serie: c.serie?.code ?? null,
+          })),
+        })),
+      };
+    },
+  );
+
+  // Réinscription : nouvelle inscription d'un élève dans une année non clôturée
+  app.post('/:id/inscriptions', { preHandler: [app.requirePermission('eleves.ecrire')] }, async (request, reply) => {
+    const auth = request.authUser!;
+    const { id } = parseOrThrow(idParamSchema, request.params);
+    const input = parseOrThrow(creerInscriptionSchema, request.body);
+
+    const eleve = await app.prisma.eleve.findFirst({
+      where: { id, ecoleId: auth.ecoleId },
+      select: { id: true, nom: true, prenom: true },
+    });
+    if (!eleve) throw notFound('Élève introuvable.');
+
+    const annee = await app.prisma.anneeScolaire.findFirst({
+      where: { id: input.anneeScolaireId, ecoleId: auth.ecoleId },
+      select: { id: true, libelle: true, active: true, clotureeLe: true },
+    });
+    if (!annee) throw badRequest('ANNEE_INVALIDE', 'Année scolaire introuvable.');
+    if (annee.clotureeLe) {
+      throw new AppError(409, 'ANNEE_CLOTUREE', `L’année ${annee.libelle} est clôturée : impossible d’y inscrire un élève.`);
+    }
+
+    const classe = await app.prisma.classe.findFirst({
+      where: { id: input.classeId, ecoleId: auth.ecoleId, anneeScolaireId: annee.id },
+      select: { id: true, nom: true },
+    });
+    if (!classe) throw badRequest('CLASSE_INVALIDE', 'La classe n’appartient pas à cette année scolaire.');
+
+    const existante = await app.prisma.inscription.findUnique({
+      where: { eleveId_anneeScolaireId: { eleveId: eleve.id, anneeScolaireId: annee.id } },
+      select: { id: true },
+    });
+    if (existante) {
+      throw new AppError(409, 'ELEVE_DEJA_INSCRIT', `${eleve.prenom} ${eleve.nom} a déjà une inscription pour ${annee.libelle}.`);
+    }
+
+    const dateEntree = input.dateEntree ? new Date(`${input.dateEntree}T00:00:00.000Z`) : new Date();
+    const creee = await app.prisma.inscription.create({
+      data: {
+        ecoleId: auth.ecoleId,
+        eleveId: eleve.id,
+        anneeScolaireId: annee.id,
+        classeId: classe.id,
+        statut: 'actif',
+        dateEntree,
+      },
+      select: { id: true, statut: true, dateEntree: true },
+    });
+
+    await journaliser(app, {
+      action: 'eleve.inscrire',
+      entite: 'Inscription',
+      entiteId: creee.id,
+      apres: { eleveId: eleve.id, eleve: `${eleve.prenom} ${eleve.nom}`, annee: annee.libelle, classe: classe.nom },
+      utilisateur: auth,
+      ip: request.ip,
+    });
+
+    return reply.code(201).send({
+      inscriptionId: creee.id,
+      statut: creee.statut,
+      dateEntree: creee.dateEntree,
+      anneeScolaireId: annee.id,
+      annee: annee.libelle,
+      classeId: classe.id,
+      classe: classe.nom,
+    });
+  });
+
+  // Changement de classe : déplace une inscription dans une autre classe de la même année
+  app.patch(
+    '/:id/inscriptions/:inscriptionId',
+    { preHandler: [app.requirePermission('eleves.ecrire')] },
+    async (request) => {
+      const auth = request.authUser!;
+      const params = parseOrThrow(inscriptionParamsSchema, request.params);
+      const input = parseOrThrow(changerClasseSchema, request.body);
+
+      const inscription = await app.prisma.inscription.findFirst({
+        where: { id: params.inscriptionId, eleveId: params.id, ecoleId: auth.ecoleId },
+        select: {
+          id: true,
+          classeId: true,
+          anneeScolaireId: true,
+          statut: true,
+          classe: { select: { nom: true } },
+          anneeScolaire: { select: { libelle: true, clotureeLe: true } },
+        },
+      });
+      if (!inscription) throw notFound('Inscription introuvable pour cet élève.');
+      if (inscription.anneeScolaire.clotureeLe) {
+        throw new AppError(
+          409,
+          'ANNEE_CLOTUREE',
+          `L’année ${inscription.anneeScolaire.libelle} est clôturée : la classe ne peut plus être modifiée.`,
+        );
+      }
+
+      const classe = await app.prisma.classe.findFirst({
+        where: { id: input.classeId, ecoleId: auth.ecoleId, anneeScolaireId: inscription.anneeScolaireId },
+        select: { id: true, nom: true },
+      });
+      if (!classe) throw badRequest('CLASSE_INVALIDE', 'La classe n’appartient pas à l’année de l’inscription.');
+
+      if (classe.id === inscription.classeId) {
+        return { ok: true, inscriptionId: inscription.id, classeId: classe.id, classe: { id: classe.id, nom: classe.nom } };
+      }
+
+      await app.prisma.inscription.update({
+        where: { id: inscription.id },
+        data: { classeId: classe.id },
+      });
+
+      await journaliser(app, {
+        action: 'eleve.changer_classe',
+        entite: 'Inscription',
+        entiteId: inscription.id,
+        avant: { classe: inscription.classe.nom, annee: inscription.anneeScolaire.libelle },
+        apres: { classe: classe.nom, annee: inscription.anneeScolaire.libelle, eleveId: params.id },
+        utilisateur: auth,
+        ip: request.ip,
+      });
+
+      return { ok: true, inscriptionId: inscription.id, classeId: classe.id, classe: { id: classe.id, nom: classe.nom } };
+    },
+  );
 }

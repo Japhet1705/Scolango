@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import {
   ArrowLeft,
@@ -10,12 +10,20 @@ import {
   Phone,
   ReceiptText,
   ShieldAlert,
+  UserPlus,
   UserRound,
 } from 'lucide-react';
 import { can } from '@scolango/domain';
 import { ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { useChangerStatutEleve, useEleve } from '@/lib/queries';
+import {
+  useChangerClasseEleve,
+  useChangerStatutEleve,
+  useClasses,
+  useEleve,
+  useInscriptionOptions,
+  useReinscrireEleve,
+} from '@/lib/queries';
 import type { StatutInscription } from '@/lib/types';
 import {
   formatDate,
@@ -88,6 +96,34 @@ export function EleveDetailPage({ id }: { id: string }) {
   const [motifStatut, setMotifStatut] = useState('');
   const [dateSortie, setDateSortie] = useState('');
   const [erreurStatut, setErreurStatut] = useState<string | null>(null);
+
+  // Changement de classe et réinscription (P6)
+  const classes = useClasses();
+  const changerClasse = useChangerClasseEleve(id);
+  const reinscrire = useReinscrireEleve(id);
+  const [classeOuverte, setClasseOuverte] = useState(false);
+  const [classeCible, setClasseCible] = useState('');
+  const [erreurClasse, setErreurClasse] = useState<string | null>(null);
+  const [reinscriptionOuverte, setReinscriptionOuverte] = useState(false);
+  const [anneeReinscription, setAnneeReinscription] = useState('');
+  const [classeReinscription, setClasseReinscription] = useState('');
+  const [dateReinscription, setDateReinscription] = useState('');
+  const [erreurReinscription, setErreurReinscription] = useState<string | null>(null);
+  const optionsInscription = useInscriptionOptions(reinscriptionOuverte ? id : null);
+
+  // Année proposée par défaut à l'ouverture de la réinscription : première année
+  // ouverte où l'élève n'est pas encore inscrit.
+  useEffect(() => {
+    if (!reinscriptionOuverte) return;
+    const eligibles = (optionsInscription.data?.annees ?? []).filter((a) => !a.clotureeLe && !a.dejaInscrit);
+    if (eligibles.length === 0) return;
+    const choix = eligibles.find((a) => a.id === anneeReinscription) ?? eligibles[0]!;
+    if (choix.id !== anneeReinscription) {
+      setAnneeReinscription(choix.id);
+      setClasseReinscription(choix.classes[0]?.id ?? '');
+      setDateReinscription(choix.active ? new Date().toISOString().slice(0, 10) : choix.dateDebut.slice(0, 10));
+    }
+  }, [reinscriptionOuverte, optionsInscription.data, anneeReinscription]);
 
   const retour = (
     <Link
@@ -165,6 +201,60 @@ export function EleveDetailPage({ id }: { id: string }) {
     }
   }
 
+  function ouvrirChangementClasse() {
+    setClasseCible(inscriptionCourante?.classe.id ?? '');
+    setErreurClasse(null);
+    setClasseOuverte(true);
+  }
+
+  async function validerChangementClasse() {
+    if (!inscriptionCourante || !classeCible) return;
+    setErreurClasse(null);
+    try {
+      await changerClasse.mutateAsync({ inscriptionId: inscriptionCourante.id, classeId: classeCible });
+      setClasseOuverte(false);
+    } catch (err) {
+      setErreurClasse(err instanceof ApiError ? err.message : 'Changement de classe impossible. Réessayez.');
+    }
+  }
+
+  function ouvrirReinscription() {
+    setAnneeReinscription('');
+    setClasseReinscription('');
+    setDateReinscription('');
+    setErreurReinscription(null);
+    setReinscriptionOuverte(true);
+  }
+
+  function choisirAnneeReinscription(anneeId: string) {
+    const annee = (optionsInscription.data?.annees ?? []).find((a) => a.id === anneeId);
+    if (!annee) return;
+    setAnneeReinscription(anneeId);
+    setClasseReinscription(annee.classes[0]?.id ?? '');
+    setDateReinscription(annee.active ? new Date().toISOString().slice(0, 10) : annee.dateDebut.slice(0, 10));
+  }
+
+  async function validerReinscription() {
+    if (!anneeReinscription || !classeReinscription) return;
+    setErreurReinscription(null);
+    try {
+      await reinscrire.mutateAsync({
+        anneeScolaireId: anneeReinscription,
+        classeId: classeReinscription,
+        ...(dateReinscription ? { dateEntree: dateReinscription } : {}),
+      });
+      setReinscriptionOuverte(false);
+    } catch (err) {
+      setErreurReinscription(err instanceof ApiError ? err.message : 'Inscription impossible. Réessayez.');
+    }
+  }
+
+  const anneesOptions = optionsInscription.data?.annees ?? [];
+  const anneesEligibles = anneesOptions.filter((a) => !a.clotureeLe && !a.dejaInscrit);
+  const anneeChoisie = anneesOptions.find((a) => a.id === anneeReinscription) ?? null;
+  const classesActives = classes.data?.data ?? [];
+  const changerClassePossible = inscriptionCourante?.anneeScolaire.active === true;
+
   return (
     <div>
       {retour}
@@ -238,7 +328,25 @@ export function EleveDetailPage({ id }: { id: string }) {
       <div className="grid gap-4 lg:grid-cols-12">
         {/* Colonne principale */}
         <div className="space-y-4 lg:col-span-8">
-          <Card title="Scolarité" description="Inscriptions et parcours par année" padded={false}>
+          <Card
+            title="Scolarité"
+            description="Inscriptions et parcours par année"
+            padded={false}
+            actions={
+              peutEcrire ? (
+                <div className="flex flex-wrap gap-2">
+                  {inscriptionCourante && changerClassePossible ? (
+                    <Button variant="secondary" size="sm" icon={ArrowRightLeft} onClick={ouvrirChangementClasse}>
+                      Changer de classe
+                    </Button>
+                  ) : null}
+                  <Button variant="secondary" size="sm" icon={UserPlus} onClick={ouvrirReinscription}>
+                    Inscrire dans une année
+                  </Button>
+                </div>
+              ) : undefined
+            }
+          >
             {inscriptions.length === 0 ? (
               <EmptyState title="Aucune inscription" />
             ) : (
@@ -500,6 +608,128 @@ export function EleveDetailPage({ id }: { id: string }) {
             </p>
           )}
           {erreurStatut ? <Alert>{erreurStatut}</Alert> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        ouvert={classeOuverte}
+        onFermer={() => setClasseOuverte(false)}
+        titre="Changer de classe"
+        description={
+          inscriptionCourante
+            ? `Déplacer l’inscription ${inscriptionCourante.classe.nom} · ${inscriptionCourante.anneeScolaire.libelle} vers une autre classe de la même année.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setClasseOuverte(false)}>
+              Annuler
+            </Button>
+            <Button
+              loading={changerClasse.isPending}
+              disabled={!classeCible || classeCible === inscriptionCourante?.classe.id}
+              onClick={() => void validerChangementClasse()}
+            >
+              Changer de classe
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Select
+            label="Nouvelle classe"
+            value={classeCible}
+            onChange={(e) => setClasseCible(e.target.value)}
+          >
+            {classesActives.map((classe) => (
+              <option key={classe.id} value={classe.id}>
+                {classe.nom}
+                {classe.serie ? ` · série ${classe.serie.code}` : ''} ({classe.effectif} élèves)
+              </option>
+            ))}
+          </Select>
+          <p className="text-[12.5px] leading-relaxed text-muted">
+            Le changement de classe s’applique à l’inscription de l’année active : notes, présences et situation
+            financière suivent l’élève dans sa nouvelle classe. Une année clôturée ne peut plus être modifiée.
+          </p>
+          {erreurClasse ? <Alert>{erreurClasse}</Alert> : null}
+        </div>
+      </Modal>
+
+      <Modal
+        ouvert={reinscriptionOuverte}
+        onFermer={() => setReinscriptionOuverte(false)}
+        titre="Inscrire dans une année"
+        description="Crée une nouvelle inscription pour cet élève dans une année non clôturée où il n’est pas encore inscrit."
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setReinscriptionOuverte(false)}>
+              Annuler
+            </Button>
+            <Button
+              loading={reinscrire.isPending}
+              disabled={!anneeReinscription || !classeReinscription || !anneeChoisie || anneeChoisie.clotureeLe !== null}
+              onClick={() => void validerReinscription()}
+            >
+              Inscrire l’élève
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {optionsInscription.isLoading ? (
+            <Skeleton className="h-32" />
+          ) : optionsInscription.isError ? (
+            <Alert>Impossible de charger les années et classes disponibles.</Alert>
+          ) : anneesEligibles.length === 0 ? (
+            <p className="text-[13px] leading-relaxed text-ink-2">
+              Aucune année disponible : l’élève est déjà inscrit sur toutes les années ouvertes (ou toutes les années
+              sont clôturées).
+            </p>
+          ) : (
+            <>
+              <Select
+                label="Année scolaire"
+                value={anneeReinscription}
+                onChange={(e) => choisirAnneeReinscription(e.target.value)}
+              >
+                {anneesEligibles.map((annee) => (
+                  <option key={annee.id} value={annee.id}>
+                    {annee.libelle}
+                    {annee.active ? ' · en cours' : ''} ({formatDate(annee.dateDebut)} → {formatDate(annee.dateFin)})
+                  </option>
+                ))}
+              </Select>
+              <Select
+                label="Classe"
+                value={classeReinscription}
+                onChange={(e) => setClasseReinscription(e.target.value)}
+              >
+                {(anneeChoisie?.classes ?? []).map((classe) => (
+                  <option key={classe.id} value={classe.id}>
+                    {classe.nom}
+                    {classe.serie ? ` · série ${classe.serie}` : ''}
+                  </option>
+                ))}
+              </Select>
+              <Input
+                label="Date d’entrée"
+                type="date"
+                value={dateReinscription}
+                onChange={(e) => setDateReinscription(e.target.value)}
+              />
+              {anneeChoisie && anneeChoisie.classes.length === 0 ? (
+                <Alert tone="warn">Cette année ne contient encore aucune classe : créez-en une depuis l’écran Classes.</Alert>
+              ) : null}
+              {anneeChoisie?.active ? (
+                <p className="text-[12.5px] leading-relaxed text-muted">
+                  Inscription dans l’année en cours : elle apparaît immédiatement dans les effectifs de la classe et
+                  dans la situation financière (frais de la classe).
+                </p>
+              ) : null}
+            </>
+          )}
+          {erreurReinscription ? <Alert>{erreurReinscription}</Alert> : null}
         </div>
       </Modal>
     </div>
