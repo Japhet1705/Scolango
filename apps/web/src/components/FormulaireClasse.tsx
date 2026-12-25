@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { ArrowLeft, Plus, Save } from 'lucide-react';
 import { ApiError } from '@/lib/api';
-import { useClasses, useCreerClasse, useModifierClasse, useReferentiel } from '@/lib/queries';
+import { useClasses, useCreerClasse, useEtablissement, useModifierClasse, useReferentiel } from '@/lib/queries';
 import type { ClasseItem, CreerClassePayload, ModifierClassePayload } from '@/lib/types';
 import { formatDecimal, formatMontant, nomComplet } from '@/lib/format';
 import {
@@ -35,6 +35,8 @@ export function FormulaireClasse({ classe }: { classe?: ClasseItem }) {
   const navigate = useNavigate();
   const { data: ref, isLoading, isError, refetch } = useReferentiel();
   const { data: classesExistantes } = useClasses();
+  const { data: etab } = useEtablissement();
+  const affectations = etab?.ecole.parametres.affectations ?? [];
   const creer = useCreerClasse();
   const modifier = useModifierClasse(classe?.id ?? '');
 
@@ -107,6 +109,22 @@ export function FormulaireClasse({ classe }: { classe?: ClasseItem }) {
       ...precedente,
       [id]: { ...(precedente[id] ?? LIGNE_VIDE), ...partiel },
     }));
+  }
+
+  /** Pré-remplit l'enseignant de chaque matière avec l'affectation par défaut du niveau (P6.5 — L6.7). */
+  function appliquerAffectations(nouveauNiveauId: string) {
+    if (!nouveauNiveauId || affectations.length === 0) return;
+    setSelection((precedente) => {
+      let suite: Record<string, LigneMatiere> | null = null;
+      for (const matiere of ref?.matieres ?? []) {
+        const defaut = affectations.find((a) => a.niveauId === nouveauNiveauId && a.matiereId === matiere.id);
+        if (!defaut) continue;
+        const ligne: LigneMatiere = (suite ?? precedente)[matiere.id] ?? LIGNE_VIDE;
+        if (ligne.enseignantId) continue;
+        suite = { ...(suite ?? precedente), [matiere.id]: { ...ligne, enseignantId: defaut.enseignantId } };
+      }
+      return suite ?? precedente;
+    });
   }
 
   function copierDepuis(classeId: string) {
@@ -312,6 +330,7 @@ export function FormulaireClasse({ classe }: { classe?: ClasseItem }) {
                 onChange={(e) => {
                   setNiveauId(e.target.value);
                   setSerieId('');
+                  appliquerAffectations(e.target.value);
                 }}
               >
                 <option value="">Choisir un niveau…</option>

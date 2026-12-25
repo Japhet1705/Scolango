@@ -125,6 +125,7 @@ export function ParametresEcolePanel({
         feries: [...feries].sort(),
         prefixes: { matricule: prefixeMatricule.trim().toUpperCase(), recu: prefixeRecu.trim().toUpperCase() },
         notation: { poidsDevoirs: pDevoirs, poidsCompositions: pCompositions },
+        affectations: parametres.affectations,
       });
     } catch (err) {
       setErreur(err instanceof ApiError ? err.message : 'Enregistrement impossible. Réessayez.');

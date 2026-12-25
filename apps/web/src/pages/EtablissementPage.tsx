@@ -22,6 +22,7 @@ import {
 import { ReferentielPanel } from '@/components/etablissement/ReferentielPanel';
 import { AssetsEcolePanel } from '@/components/etablissement/AssetsEcolePanel';
 import { ParametresEcolePanel } from '@/components/etablissement/ParametresEcolePanel';
+import { AffectationsPanel } from '@/components/etablissement/AffectationsPanel';
 
 function Ligne({ label, valeur }: { label: string; valeur: string }) {
   return (
@@ -253,6 +254,10 @@ export function EtablissementPage() {
 
       <div className="mt-4">
         <ParametresEcolePanel parametres={ecole.parametres} peutGerer={peutGerer} />
+      </div>
+
+      <div className="mt-4">
+        <AffectationsPanel parametres={ecole.parametres} peutGerer={peutGerer} />
       </div>
 
       <div className="mt-6">

@@ -219,6 +219,7 @@ export interface ParametresEcole {
   feries: string[];
   prefixes: { matricule: string; recu: string };
   notation: { poidsDevoirs: number; poidsCompositions: number };
+  affectations: Array<{ niveauId: string; matiereId: string; enseignantId: string }>;
 }
 
 export interface EtablissementInfo {

@@ -4944,6 +4944,7 @@ describe('Phase 6.5 : paramètres de l’établissement', () => {
     feries: string[];
     prefixes: { matricule: string; recu: string };
     notation: { poidsDevoirs: number; poidsCompositions: number };
+    affectations: Array<{ niveauId: string; matiereId: string; enseignantId: string }>;
   }
 
   async function lireParametres(directeur: string): Promise<ParametresTest> {
@@ -4998,6 +4999,7 @@ describe('Phase 6.5 : paramètres de l’établissement', () => {
         joursClasse: [1, 2, 3, 4, 5],
         feries: ['2026-05-01', '2026-12-25'],
         prefixes: { matricule: 'ELV', recu: 'QUIT' },
+        affectations: [],
       };
       expect((put.json() as { ecole: { parametres: ParametresTest } }).ecole.parametres).toEqual(attendu);
       expect(await lireParametres(directeur)).toEqual(attendu);
@@ -5110,5 +5112,62 @@ describe('Phase 6.5 : paramètres de l’établissement', () => {
       await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: base });
       if (eleveCree) await supprimerEleveTest(eleveCree);
     }
+  });
+
+  it('affectations par défaut : matrice niveau × matière validée et exposée', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const base = await lireParametres(directeur);
+    const ecole = await prisma.ecole.findFirstOrThrow({ select: { id: true } });
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaire: { active: true } },
+      select: { niveauId: true },
+    });
+    const matiere = await prisma.matiere.findFirstOrThrow({
+      where: { ecoleId: ecole.id },
+      orderBy: { nom: 'asc' },
+      select: { id: true },
+    });
+    const enseignant = await prisma.utilisateur.findFirstOrThrow({
+      where: { ecoleId: ecole.id, role: 'enseignant', actif: true },
+      select: { id: true },
+    });
+    const parent = await prisma.utilisateur.findFirstOrThrow({
+      where: { ecoleId: ecole.id, role: 'parent' },
+      select: { id: true },
+    });
+    const affectation = { niveauId: classe.niveauId, matiereId: matiere.id, enseignantId: enseignant.id };
+    const affectations = [affectation];
+
+    try {
+      // Validation avant écriture : identifiants de l'école, enseignant réel, pas de doublon
+      const putInvalide = (payload: unknown) =>
+        app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: payload as Record<string, unknown> });
+      expect((await putInvalide({ ...base, affectations: [{ ...affectation, niveauId: 'inconnu' }] })).statusCode).toBe(400);
+      expect((await putInvalide({ ...base, affectations: [{ ...affectation, matiereId: 'inconnu' }] })).statusCode).toBe(400);
+      expect((await putInvalide({ ...base, affectations: [{ ...affectation, enseignantId: parent.id }] })).statusCode).toBe(400);
+      expect((await putInvalide({ ...base, affectations: [affectation, affectation] })).statusCode).toBe(400);
+      // Rôle non autorisé
+      const comptable = await jeton('comptable@le-phare.ci');
+      const refus = await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(comptable), payload: { ...base, affectations: [affectation] } });
+      expect(refus.statusCode).toBe(403);
+
+      // Enregistrement + relecture
+      const put = await app.inject({ method: 'PUT', url: '/api/etablissement/parametres', headers: auth(directeur), payload: { ...base, affectations } });
+      expect(put.statusCode).toBe(200);
+      const relu = await lireParametres(directeur);
+      expect(relu.affectations).toEqual(affectations);
+      expect(relu.mentions).toEqual(base.mentions);
+      expect(relu.prefixes).toEqual(base.prefixes);
+      expect(relu.notation).toEqual(base.notation);
+    } finally {
+      const retour = await app.inject({
+        method: 'PUT',
+        url: '/api/etablissement/parametres',
+        headers: auth(directeur),
+        payload: { ...base, affectations: base.affectations },
+      });
+      expect(retour.statusCode).toBe(200);
+    }
+    expect((await lireParametres(directeur)).affectations).toEqual(base.affectations);
   });
 });

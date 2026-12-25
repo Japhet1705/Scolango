@@ -60,6 +60,20 @@ const feriesSchema = z
   .refine((jours) => new Set(jours).size === jours.length, 'Jour férié en double.')
   .transform((jours) => [...jours].sort());
 
+const affectationSchema = z.object({
+  niveauId: z.string().min(1, 'Niveau manquant.').max(60),
+  matiereId: z.string().min(1, 'Matière manquante.').max(60),
+  enseignantId: z.string().min(1, 'Enseignant manquant.').max(60),
+});
+
+const affectationsSchema = z
+  .array(affectationSchema)
+  .max(500, '500 affectations au maximum.')
+  .refine(
+    (liste) => new Set(liste.map((a) => `${a.niveauId}:${a.matiereId}`)).size === liste.length,
+    'Une seule affectation par couple niveau × matière.',
+  );
+
 export const parametresEcoleSchema = z.object({
   mentions: seuilsMentionsSchema,
   decisions: seuilsDecisionsSchema,
@@ -70,6 +84,8 @@ export const parametresEcoleSchema = z.object({
     poidsDevoirs: z.coerce.number().min(0.1, 'Poids entre 0,1 et 10.').max(10, 'Poids entre 0,1 et 10.'),
     poidsCompositions: z.coerce.number().min(0.1, 'Poids entre 0,1 et 10.').max(10, 'Poids entre 0,1 et 10.'),
   }),
+  /** Enseignant par défaut d'une matière pour un niveau (pré-remplissage des classes). */
+  affectations: affectationsSchema.default([]),
 });
 export type ParametresEcole = z.infer<typeof parametresEcoleSchema>;
 
@@ -80,6 +96,7 @@ export const PARAMETRES_DEFAUT: ParametresEcole = {
   feries: [],
   prefixes: { matricule: 'MAT', recu: 'REC' },
   notation: { poidsDevoirs: 1, poidsCompositions: 2 },
+  affectations: [],
 };
 
 function enObjet(valeur: unknown): Record<string, unknown> {
@@ -96,6 +113,7 @@ function copieDefaut(): ParametresEcole {
     feries: [],
     prefixes: { ...PARAMETRES_DEFAUT.prefixes },
     notation: { ...PARAMETRES_DEFAUT.notation },
+    affectations: [],
   };
 }
 
@@ -114,9 +132,22 @@ export function lireParametres(brut: unknown): ParametresEcole {
     feries: Array.isArray(source.feries) ? source.feries : [],
     prefixes: { ...PARAMETRES_DEFAUT.prefixes, ...enObjet(source.prefixes) },
     notation: { ...PARAMETRES_DEFAUT.notation, ...enObjet(source.notation) },
+    affectations: Array.isArray(source.affectations) ? source.affectations : [],
   };
   const resultat = parametresEcoleSchema.safeParse(candidat);
   return resultat.success ? resultat.data : copieDefaut();
+}
+
+/** Enseignant par défaut d'une matière dans un niveau, ou `null`. */
+export function enseignantParDefaut(
+  parametres: ParametresEcole,
+  niveauId: string,
+  matiereId: string,
+): string | null {
+  return (
+    parametres.affectations.find((a) => a.niveauId === niveauId && a.matiereId === matiereId)?.enseignantId ??
+    null
+  );
 }
 
 /** Barème de mentions (seuils décroissants + « Insuffisant » en plancher). */

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Prisma } from '@scolango/db';
 import { assetEcoleSchema, lireParametres, modifierEcoleSchema, parametresEcoleSchema } from '@scolango/domain';
 import { journaliser } from '../lib/audit.js';
+import { badRequest } from '../lib/errors.js';
 import { parseOrThrow } from '../lib/validation.js';
 
 const dateIso = (valeur: Date | null): string | null =>
@@ -146,6 +147,25 @@ export async function etablissementRoutes(app: FastifyInstance): Promise<void> {
   app.put('/parametres', { preHandler: [app.requirePermission('etablissement.gerer')] }, async (request) => {
     const auth = request.authUser!;
     const input = parseOrThrow(parametresEcoleSchema, request.body);
+    if (input.affectations.length > 0) {
+      const [niveaux, matieres, enseignants] = await Promise.all([
+        app.prisma.niveau.findMany({ where: { ecoleId: auth.ecoleId }, select: { id: true } }),
+        app.prisma.matiere.findMany({ where: { ecoleId: auth.ecoleId }, select: { id: true } }),
+        app.prisma.utilisateur.findMany({ where: { ecoleId: auth.ecoleId, role: 'enseignant' }, select: { id: true } }),
+      ]);
+      const idsNiveaux = new Set(niveaux.map((n) => n.id));
+      const idsMatieres = new Set(matieres.map((m) => m.id));
+      const idsEnseignants = new Set(enseignants.map((e) => e.id));
+      const invalide = input.affectations.find(
+        (a) => !idsNiveaux.has(a.niveauId) || !idsMatieres.has(a.matiereId) || !idsEnseignants.has(a.enseignantId),
+      );
+      if (invalide) {
+        throw badRequest(
+          'AFFECTATION_INVALIDE',
+          'Chaque affectation doit référencer un niveau, une matière et un enseignant de l’établissement.',
+        );
+      }
+    }
     const avant = await app.prisma.ecole.findUniqueOrThrow({
       where: { id: auth.ecoleId },
       select: { parametres: true },
