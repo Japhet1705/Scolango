@@ -5171,3 +5171,135 @@ describe('Phase 6.5 : paramètres de l’établissement', () => {
     expect((await lireParametres(directeur)).affectations).toEqual(base.affectations);
   });
 });
+
+describe('Phase 6.5 : multi-établissements (super administrateur)', () => {
+  const emailSuperadmin = 'superadmin@le-phare.ci';
+
+  beforeAll(async () => {
+    const { hashPassword } = await import('./lib/crypto.js');
+    const ecole = await prisma.ecole.findFirstOrThrow({ where: { slug: 'le-phare' }, select: { id: true } });
+    await prisma.utilisateur.upsert({
+      where: { ecoleId_email: { ecoleId: ecole.id, email: emailSuperadmin } },
+      update: { role: 'superadmin', actif: true },
+      create: {
+        ecoleId: ecole.id,
+        email: emailSuperadmin,
+        nom: 'Scolango',
+        prenom: 'Super Admin',
+        role: 'superadmin',
+        passwordHash: await hashPassword(env.DEMO_PASSWORD),
+      },
+    });
+  });
+
+  it('liste les écoles et crée un établissement avec son année active et son administrateur', async () => {
+    const superadmin = await jeton(emailSuperadmin);
+
+    const liste = await app.inject({ method: 'GET', url: '/api/ecoles', headers: auth(superadmin) });
+    expect(liste.statusCode).toBe(200);
+    const ecoles = (
+      liste.json() as {
+        data: Array<{
+          slug: string;
+          nbEleves: number;
+          nbUtilisateurs: number;
+          nbAnnees: number;
+          anneeActive: { libelle: string } | null;
+        }>;
+      }
+    ).data;
+    const phare = ecoles.find((e) => e.slug === 'le-phare');
+    expect(phare).toMatchObject({ nbEleves: 32, nbAnnees: 1 });
+    expect(phare!.nbUtilisateurs).toBeGreaterThanOrEqual(18);
+    expect(phare!.anneeActive?.libelle).toBe('2025-2026');
+
+    // Rôles non autorisés (admin, directeur, parent) et anonyme
+    for (const email of ['admin@le-phare.ci', 'directeur@le-phare.ci', 'parent1@le-phare.ci']) {
+      const token = await jeton(email);
+      expect((await app.inject({ method: 'GET', url: '/api/ecoles', headers: auth(token) })).statusCode, email).toBe(403);
+    }
+    expect((await app.inject({ method: 'GET', url: '/api/ecoles' })).statusCode).toBe(401);
+
+    const slug = `college-test-${Date.now()}`;
+    const payload = {
+      nom: 'Collège Test de Yamoussoukro',
+      slug,
+      ville: 'Yamoussoukro',
+      pays: "Côte d'Ivoire",
+      devise: 'xof',
+      telephone: '+225 27 00 00 00 02',
+      email: 'contact@college-test.ci',
+      annee: { libelle: '2026-2027', dateDebut: '2026-09-15', dateFin: '2027-06-30' },
+      admin: { nom: 'Koné', prenom: 'Awa', email: 'awa.kone@college-test.ci' },
+    };
+
+    // Validation avant écriture
+    expect((await app.inject({ method: 'POST', url: '/api/ecoles', headers: auth(superadmin), payload: { ...payload, nom: 'A' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/ecoles', headers: auth(superadmin), payload: { ...payload, slug: 'Slug Invalide !' } })).statusCode).toBe(400);
+    expect(
+      (await app.inject({ method: 'POST', url: '/api/ecoles', headers: auth(superadmin), payload: { ...payload, annee: { libelle: '2026-2027', dateDebut: '2027-06-30', dateFin: '2026-09-15' } } })).statusCode,
+    ).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/ecoles', headers: auth(superadmin), payload: { ...payload, slug: 'le-phare' } })).statusCode).toBe(409);
+    const admin = await jeton('admin@le-phare.ci');
+    expect((await app.inject({ method: 'POST', url: '/api/ecoles', headers: auth(admin), payload })).statusCode).toBe(403);
+
+    const cree = { ecoleId: '', userId: '' };
+    try {
+      const creation = await app.inject({ method: 'POST', url: '/api/ecoles', headers: auth(superadmin), payload });
+      expect(creation.statusCode).toBe(201);
+      const corps = creation.json() as {
+        ecole: { id: string; nom: string; slug: string; devise: string };
+        annee: { id: string; libelle: string };
+        admin: { id: string; email: string; motDePasseGenere: string };
+      };
+      cree.ecoleId = corps.ecole.id;
+      cree.userId = corps.admin.id;
+      expect(corps.ecole).toMatchObject({ nom: payload.nom, slug, devise: 'XOF' });
+      expect(corps.annee.libelle).toBe('2026-2027');
+      expect(corps.admin.email).toBe('awa.kone@college-test.ci');
+      expect(corps.admin.motDePasseGenere).toHaveLength(12);
+
+      // Le nouvel administrateur se connecte avec le code établissement + mot de passe généré
+      const connexion = await app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: corps.admin.email, password: corps.admin.motDePasseGenere, ecoleSlug: slug },
+      });
+      expect(connexion.statusCode).toBe(200);
+      const jetonAdmin = (connexion.json() as { accessToken: string }).accessToken;
+
+      const etab = await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(jetonAdmin) });
+      expect(etab.statusCode).toBe(200);
+      const donnees = etab.json() as {
+        ecole: { nom: string; devise: string; parametres: { mentions: { tb: number } } };
+        anneeActive: { libelle: string };
+      };
+      expect(donnees.ecole).toMatchObject({ nom: payload.nom, devise: 'XOF' });
+      expect(donnees.ecole.parametres.mentions.tb).toBe(16);
+      expect(donnees.anneeActive.libelle).toBe('2026-2027');
+
+      // L'admin du nouvel établissement gère son école, mais pas la liste des écoles
+      expect((await app.inject({ method: 'GET', url: '/api/ecoles', headers: auth(jetonAdmin) })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'PUT', url: '/api/etablissement', headers: auth(jetonAdmin), payload: { ville: 'Bouaké' } })).statusCode).toBe(200);
+
+      // Journal et liste à jour
+      const trace = await prisma.journalAudit.findFirst({
+        where: { action: 'ecole.creer', entiteId: corps.ecole.id },
+        select: { entite: true },
+      });
+      expect(trace).toMatchObject({ entite: 'Ecole' });
+      const relue = (await app.inject({ method: 'GET', url: '/api/ecoles', headers: auth(superadmin) })).json() as {
+        data: Array<{ slug: string; nbEleves: number; anneeActive: { libelle: string } | null }>;
+      };
+      expect(relue.data.find((e) => e.slug === slug)).toMatchObject({ nbEleves: 0, anneeActive: { libelle: '2026-2027' } });
+    } finally {
+      if (cree.ecoleId) {
+        await prisma.journalAudit.deleteMany({ where: { ecoleId: cree.ecoleId } });
+        await prisma.refreshToken.deleteMany({ where: { utilisateurId: cree.userId } });
+        await prisma.utilisateur.deleteMany({ where: { ecoleId: cree.ecoleId } });
+        await prisma.anneeScolaire.deleteMany({ where: { ecoleId: cree.ecoleId } });
+        await prisma.ecole.delete({ where: { id: cree.ecoleId } });
+      }
+    }
+  });
+});

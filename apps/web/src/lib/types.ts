@@ -1289,6 +1289,43 @@ export interface CaisseResponse {
   }>;
 }
 
+export interface EcolesListeResponse {
+  data: Array<{
+    id: string;
+    nom: string;
+    slug: string;
+    ville: string | null;
+    pays: string;
+    devise: string;
+    telephone: string | null;
+    email: string | null;
+    createdAt: string;
+    nbEleves: number;
+    nbUtilisateurs: number;
+    nbAnnees: number;
+    anneeActive: { id: string; libelle: string; dateDebut: string; dateFin: string } | null;
+  }>;
+}
+
+export interface CreerEcolePayload {
+  nom: string;
+  slug: string;
+  adresse?: string;
+  ville?: string;
+  pays?: string;
+  devise?: string;
+  telephone?: string;
+  email?: string;
+  annee: { libelle: string; dateDebut: string; dateFin: string };
+  admin: { nom: string; prenom: string; email: string };
+}
+
+export interface CreerEcoleResponse {
+  ecole: { id: string; nom: string; slug: string; ville: string | null; pays: string; devise: string; email: string | null };
+  annee: { id: string; libelle: string };
+  admin: { id: string; email: string; nom: string; prenom: string; motDePasseGenere: string };
+}
+
 export interface PerformanceEleveResponse {
   eleve: { id: string; nom: string; prenom: string; matricule: string; classe: string };
   annee: { id: string; libelle: string };

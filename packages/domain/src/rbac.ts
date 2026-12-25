@@ -59,6 +59,8 @@ export const PERMISSIONS = [
   'etablissement.lire',
   'etablissement.gerer',
   'audit.lire',
+  /** Gestion des établissements du groupe (liste, création) — superadmin uniquement. */
+  'ecoles.gerer',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -67,7 +69,7 @@ const TOUTES: readonly Permission[] = [...PERMISSIONS];
 
 export const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   superadmin: TOUTES,
-  admin: TOUTES,
+  admin: TOUTES.filter((permission) => permission !== 'ecoles.gerer'),
   directeur: [
     'dashboard.lire',
     'eleves.lire',

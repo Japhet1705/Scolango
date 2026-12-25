@@ -33,6 +33,7 @@ import { elevesRoutes } from './routes/eleves.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { journalRoutes } from './routes/journal.js';
 import { utilisateursRoutes } from './routes/utilisateurs.js';
+import { ecolesRoutes } from './routes/ecoles.js';
 
 export interface BuildAppOptions {
   env: Env;
@@ -164,6 +165,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(dashboardRoutes, { prefix: '/api/dashboard' });
   await app.register(journalRoutes, { prefix: '/api/journal' });
   await app.register(utilisateursRoutes, { prefix: '/api/utilisateurs' });
+  await app.register(ecolesRoutes, { prefix: '/api/ecoles' });
 
   // En production, l'API sert le front compilé (apps/web/dist) sur la même origine.
   const ici = path.dirname(fileURLToPath(import.meta.url));

@@ -637,6 +637,49 @@ export const modifierEcoleSchema = z.object({
 });
 export type ModifierEcoleInput = z.infer<typeof modifierEcoleSchema>;
 
+/** Création d'un établissement par le super administrateur (multi-écoles, L6.8). */
+export const creerEcoleSchema = z
+  .object({
+    nom: z.string().trim().min(2, 'Le nom de l’établissement est requis.').max(120),
+    slug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9-]{2,60}$/, 'Code établissement : 2 à 60 caractères (minuscules, chiffres, tirets).'),
+    adresse: texteFacultatif(200),
+    ville: texteFacultatif(80),
+    pays: z.string().trim().min(2, 'Le pays est requis.').max(80).default("Côte d'Ivoire"),
+    devise: z
+      .string()
+      .trim()
+      .min(2, 'La devise est requise.')
+      .max(8)
+      .transform((v) => v.toUpperCase())
+      .default('XOF'),
+    telephone: texteFacultatif(40),
+    email: emailFacultatif,
+    annee: z.object({
+      libelle: z.string().trim().min(4, 'Libellé d’année requis (ex. 2026-2027).').max(20),
+      dateDebut: dateIsoSchema,
+      dateFin: dateIsoSchema,
+    }),
+    admin: z.object({
+      nom: z.string().trim().min(2, 'Le nom est requis.').max(80),
+      prenom: z.string().trim().min(2, 'Le prénom est requis.').max(80),
+      email: emailSchema,
+    }),
+  })
+  .superRefine((valeur, ctx) => {
+    if (valeur.annee.dateFin <= valeur.annee.dateDebut) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['annee', 'dateFin'],
+        message: 'La date de fin doit suivre la date de début.',
+      });
+    }
+  });
+export type CreerEcoleInput = z.infer<typeof creerEcoleSchema>;
+
 const codeReferentielSchema = z
   .string()
   .trim()

@@ -57,6 +57,9 @@ import type {
   InscriptionOptionAnnee,
   StatistiquesPilotage,
   PerformanceEleveResponse,
+  EcolesListeResponse,
+  CreerEcolePayload,
+  CreerEcoleResponse,
   SousSeuilResponse,
   EtatInscriptionsResponse,
   BilanParCycleResponse,
@@ -1283,5 +1286,27 @@ export function usePerformanceEleve(eleveId: string | null) {
     queryFn: () => apiFetch<PerformanceEleveResponse>(`/bulletins/${encodeURIComponent(eleveId ?? '')}/performance`),
     enabled: Boolean(eleveId),
     retry: false,
+  });
+}
+
+// ─── Multi-établissements (P6.5 — L6.8, super administrateur) ───────────────
+
+export function useEcoles() {
+  return useQuery({
+    queryKey: ['ecoles'],
+    queryFn: () => apiFetch<EcolesListeResponse>('/ecoles'),
+    retry: false,
+  });
+}
+
+export function useCreerEcole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreerEcolePayload) =>
+      apiFetch<CreerEcoleResponse>('/ecoles', { method: 'POST', body: payload }),
+    onSuccess: async (reponse) => {
+      toast(`Établissement « ${reponse.ecole.nom} » créé.`);
+      await queryClient.invalidateQueries({ queryKey: ['ecoles'] });
+    },
   });
 }

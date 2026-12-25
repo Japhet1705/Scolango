@@ -26,9 +26,12 @@ describe('rôles et permissions', () => {
     }
   });
 
-  it('donne toutes les permissions au superadmin et à l’admin', () => {
+  it('donne toutes les permissions au superadmin, toutes sauf « ecoles.gerer » à l’admin', () => {
     expect(permissionsDe('superadmin')).toHaveLength(PERMISSIONS.length);
-    expect(permissionsDe('admin')).toHaveLength(PERMISSIONS.length);
+    expect(permissionsDe('admin')).toHaveLength(PERMISSIONS.length - 1);
+    expect(permissionsDe('admin')).not.toContain('ecoles.gerer');
+    expect(can('superadmin', 'ecoles.gerer')).toBe(true);
+    expect(can('admin', 'ecoles.gerer')).toBe(false);
   });
 
   it('reconnaît les rôles valides et rejette le reste', () => {

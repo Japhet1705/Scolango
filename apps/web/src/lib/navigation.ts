@@ -8,6 +8,7 @@ import {
   CreditCard,
   LayoutDashboard,
   Layers,
+  School,
   ScrollText,
   UserCog,
   Users,
@@ -32,6 +33,7 @@ export type RouteApp =
   | '/finance'
   | '/pilotage'
   | '/etablissement'
+  | '/ecoles'
   | '/utilisateurs'
   | '/journal';
 
@@ -85,6 +87,7 @@ export const NAVIGATION: GroupeNavigation[] = [
   {
     titre: 'Administration',
     items: [
+      { to: '/ecoles', label: 'Écoles', icon: School, permission: 'ecoles.gerer' },
       { to: '/etablissement', label: 'Établissement', icon: Building2, permission: 'etablissement.lire' },
       { to: '/utilisateurs', label: 'Utilisateurs', icon: UserCog, permission: 'utilisateurs.lire' },
       { to: '/journal', label: 'Journal d’audit', icon: ScrollText, permission: 'audit.lire' },

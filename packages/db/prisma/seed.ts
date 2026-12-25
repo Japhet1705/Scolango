@@ -169,6 +169,7 @@ const ENSEIGNANTS = [
 ];
 
 const STAFF = [
+  { email: 'superadmin@le-phare.ci', nom: 'Scolango', prenom: 'Super Admin', role: 'superadmin' as const },
   { email: 'admin@le-phare.ci', nom: 'Ouattara', prenom: 'Serge', role: 'admin' as const },
   { email: 'directeur@le-phare.ci', nom: 'Bamba', prenom: 'Aminata', role: 'directeur' as const },
   { email: 'censeur@le-phare.ci', nom: 'Kouamé', prenom: 'Ismaël', role: 'censeur' as const },

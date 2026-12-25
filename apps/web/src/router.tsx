@@ -30,6 +30,7 @@ const JournalPage = lazy(() => import('./pages/JournalPage').then((m) => ({ defa
 const EtablissementPage = lazy(() =>
   import('./pages/EtablissementPage').then((m) => ({ default: m.EtablissementPage })),
 );
+const EcolesPage = lazy(() => import('./pages/EcolesPage').then((m) => ({ default: m.EcolesPage })));
 const NouvelleClassePage = lazy(() =>
   import('./pages/NouvelleClassePage').then((m) => ({ default: m.NouvelleClassePage })),
 );
@@ -311,6 +312,16 @@ const etablissementRoute = createRoute({
   ),
 });
 
+const ecolesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/ecoles',
+  component: () => (
+    <Guard permission="ecoles.gerer">
+      <EcolesPage />
+    </Guard>
+  ),
+});
+
 const pilotageRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/pilotage',
@@ -361,6 +372,7 @@ const routeTree = rootRoute.addChildren([
   financeRoute,
   pilotageRoute,
   etablissementRoute,
+  ecolesRoute,
   utilisateursRoute,
   journalRoute,
 ]);

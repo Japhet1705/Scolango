@@ -443,6 +443,35 @@ Les codes Prisma connus sont traduits : `P2002` → 409, `P2025` → 404, `P2003
   (`e` élèves, `c` classes, `m` matières, `k` cartes, `n` notes, `p` présences, `f` finance, `s` statistiques,
   `b` établissement, `u` utilisateurs, `j` journal, `t` accueil) — `components/CommandPalette.tsx` et `AppShell.tsx`.
 
+### Paramètres par établissement et multi-écoles (P6.5 — lot 6)
+
+- **Paramètres** (`Ecole.parametres`, JSON ; défauts dans `packages/domain/src/parametres.ts`,
+  lecture tolérante `lireParametres`, écriture stricte `parametresEcoleSchema`,
+  `GET/PUT /api/etablissement/parametres`, permission `etablissement.gerer`, panneau
+  `ParametresEcolePanel`) : barèmes de mentions (`tb`, `b`, `ab`, `passable` strictement
+  décroissants → `seuilsMentions`), seuils de décision (`admis`, `passageConditionnel`,
+  `redouble`), jours de classe (1 = lundi … 6 = samedi) et jours fériés (dates ISO, utilisés par
+  `nombreJoursOuvres` / l'assiduité), préfixes de numérotation (`matricule`, `recu` — appliqués
+  par `formatMatricule` et la séquence des reçus), pondération de la moyenne
+  (`poidsDevoirs`, `poidsCompositions`, défaut 1 et 2). Ces réglages sont consommés par les
+  bulletins (`construireBulletinsClasse` → `mention`, `calculerMoyenneMatiere`,
+  `calculerMoyenneGenerale`), les statistiques et l'aperçu de clôture (`decisionFinAnnee`), le
+  tableau de bord, l'appel et les présences (via `chargerParametresEcole`).
+- **Affectations par défaut** : `parametres.affectations` = matrice `niveauId × matiereId →
+  enseignantId` (unicité par couple, 500 entrées max, validation dans `PUT
+  /api/etablissement/parametres` : niveau, matière et enseignant actif de l'école, sinon 400
+  `AFFECTATION_INVALIDE`). Panneau `AffectationsPanel` (onglet par niveau) dans Établissement ;
+  le formulaire de classe (`FormulaireClasse`, `appliquerAffectations`) pré-remplit l'enseignant
+  de chaque matière dès qu'on choisit le niveau, sans écraser un choix existant.
+- **Multi-écoles** : permission `ecoles.gerer` réservée au rôle `superadmin` (l'`admin` garde
+  toutes les autres permissions) ; `GET /api/ecoles` (liste : effectifs, utilisateurs, année
+  active, dates de création) et `POST /api/ecoles` (`creerEcoleSchema` : nom, slug unique,
+  coordonnées, devise, année scolaire active, compte administrateur). Création transactionnelle
+  école + année active + admin (rôle `admin`), mot de passe temporaire de 12 caractères généré
+  et renvoyé une seule fois (`motDePasseGenere`), connexion via `ecoleSlug` ; écran
+  `/ecoles` (`EcolesPage`, `Guard permission="ecoles.gerer"`, entrée de navigation « Écoles »).
+  Le compte de démonstration `superadmin@le-phare.ci` est ajouté au seed.
+
 ## Décisions (ADR courts)
 
 | # | Décision | Raison |
