@@ -204,7 +204,10 @@ function dessinerBulletin(
   }
 
   // ── Appréciation générale ──────────────────────────────────────────────────
-  doc.font('gras').fontSize(8).fillColor(TEXTE).text('APPRÉCIATION GÉNÉRALE DU CONSEIL', gauche, y, { lineBreak: false });
+  const libelleConseil = periode.dateConseil
+    ? `APPRÉCIATION GÉNÉRALE DU CONSEIL — SÉANCE DU ${dateFr(periode.dateConseil).toUpperCase()}`
+    : 'APPRÉCIATION GÉNÉRALE DU CONSEIL';
+  doc.font('gras').fontSize(8).fillColor(TEXTE).text(libelleConseil, gauche, y, { lineBreak: false });
   y += 12;
   const appreciationGenerale = eleve.appreciationGenerale?.trim() || '—';
   doc.font('normale').fontSize(8.5);

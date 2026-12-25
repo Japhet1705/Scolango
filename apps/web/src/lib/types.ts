@@ -223,6 +223,10 @@ export interface EtablissementInfo {
     devise: string;
     telephone: string | null;
     email: string | null;
+    dateCartes: string | null;
+    logoPath: string | null;
+    signaturePath: string | null;
+    cachetPath: string | null;
   };
   annees: Array<{
     id: string;
@@ -236,13 +240,25 @@ export interface EtablissementInfo {
 }
 
 export interface Referentiel {
+  cycles: Array<{
+    id: string;
+    code: string;
+    libelle: string;
+    ministere: string | null;
+    dren: string | null;
+    iep: string | null;
+    nbNiveaux: number;
+  }>;
   niveaux: Array<{
     id: string;
     libelle: string;
     ordre: number;
+    cycleId: string;
     cycle: { id: string; code: string; libelle: string };
+    nbClasses: number;
+    nbSeries: number;
   }>;
-  series: Array<{ id: string; code: string; libelle: string | null; niveauId: string }>;
+  series: Array<{ id: string; code: string; libelle: string | null; niveauId: string; nbClasses: number }>;
   matieres: Array<{ id: string; code: string; nom: string; groupe: string | null }>;
   enseignants: Array<{ id: string; nom: string; prenom: string; specialite: string | null }>;
   annees: Array<{ id: string; libelle: string; active: boolean }>;
@@ -377,6 +393,7 @@ export interface PeriodeItem {
   dateDebut: string | null;
   dateFin: string | null;
   dateLimiteSaisie: string | null;
+  dateConseil: string | null;
   verrouillee: boolean;
   coefficient: number;
   nbNotes: number;
@@ -394,6 +411,7 @@ export interface CreerPeriodePayload {
   dateDebut?: string | null;
   dateFin?: string | null;
   dateLimiteSaisie?: string | null;
+  dateConseil?: string | null;
   coefficient?: number;
 }
 

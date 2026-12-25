@@ -118,6 +118,7 @@ export function CartesPage() {
                 ecoleNom={ecole?.nom ?? 'Établissement'}
                 ecoleVille={ecole?.ville ?? null}
                 anneeLibelle={anneeLibelle || '—'}
+                dateCartes={ecole?.dateCartes ?? null}
                 eleve={{
                   matricule: eleve.matricule,
                   nom: eleve.nom,

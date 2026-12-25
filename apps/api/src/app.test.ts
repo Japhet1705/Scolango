@@ -4600,3 +4600,160 @@ describe('Phase 6.5 : états financiers', () => {
     expect((await app.inject({ method: 'GET', url: `/api/finance/etats/caisse?date=${date}`, headers: auth(parent) })).statusCode).toBe(403);
   });
 });
+
+describe('Phase 6.5 : paramétrage de l’établissement', () => {
+  it('identité de l’école modifiable par le directeur, validée et protégée', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const lecture = await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) });
+    expect(lecture.statusCode).toBe(200);
+    const avant = (lecture.json() as {
+      ecole: {
+        nom: string; adresse: string | null; ville: string | null; pays: string; devise: string;
+        telephone: string | null; email: string | null; dateCartes: string | null;
+      };
+    }).ecole;
+
+    // Validation et rôles (avant toute modification)
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement', headers: auth(directeur), payload: { nom: 'A' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement', headers: auth(directeur), payload: { email: 'pas-un-email' } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement', headers: auth(directeur), payload: { dateCartes: '01-02-2026' } })).statusCode).toBe(400);
+    for (const email of ['parent1@le-phare.ci', 'prof.maths@le-phare.ci', 'comptable@le-phare.ci', 'secretaire@le-phare.ci']) {
+      const token = await jeton(email);
+      const refus = await app.inject({ method: 'PUT', url: '/api/etablissement', headers: auth(token), payload: { ville: 'Interdit' } });
+      expect(refus.statusCode, email).toBe(403);
+    }
+    expect((await app.inject({ method: 'PUT', url: '/api/etablissement', payload: { ville: 'Anonyme' } })).statusCode).toBe(401);
+
+    // Modification, relecture et journalisation, puis restauration garantie de l'état initial
+    let maj!: { ville: string; telephone: string; dateCartes: string; devise: string; nom: string };
+    let reluEcole!: { ville: string; dateCartes: string };
+    let journal: { entite: string } | null = null;
+    try {
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/etablissement',
+        headers: auth(directeur),
+        payload: { ville: 'Bouaké', telephone: '+225 27 00 00 00 01', dateCartes: '2026-02-01', devise: 'xof' },
+      });
+      expect(res.statusCode).toBe(200);
+      maj = (res.json() as { ecole: { ville: string; telephone: string; dateCartes: string; devise: string; nom: string } }).ecole;
+
+      const relu = await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) });
+      reluEcole = (relu.json() as { ecole: { ville: string; dateCartes: string } }).ecole;
+
+      journal = await prisma.journalAudit.findFirst({
+        where: { ecoleId: (await prisma.ecole.findFirstOrThrow({ select: { id: true } })).id, action: 'ecole.modifier' },
+        orderBy: { createdAt: 'desc' },
+        select: { entite: true },
+      });
+    } finally {
+      await app.inject({
+        method: 'PUT',
+        url: '/api/etablissement',
+        headers: auth(directeur),
+        payload: {
+          nom: avant.nom, adresse: avant.adresse, ville: avant.ville, pays: avant.pays, devise: avant.devise,
+          telephone: avant.telephone, email: avant.email, dateCartes: avant.dateCartes,
+        },
+      });
+    }
+    expect(maj).toMatchObject({ ville: 'Bouaké', telephone: '+225 27 00 00 00 01', dateCartes: '2026-02-01', devise: 'XOF', nom: avant.nom });
+    expect(reluEcole).toMatchObject({ ville: 'Bouaké', dateCartes: '2026-02-01' });
+    expect(journal).toMatchObject({ entite: 'Ecole' });
+
+    const apres = await app.inject({ method: 'GET', url: '/api/etablissement', headers: auth(directeur) });
+    expect((apres.json() as { ecole: { ville: string | null; dateCartes: string | null } }).ecole).toMatchObject({
+      ville: avant.ville,
+      dateCartes: avant.dateCartes,
+    });
+  });
+
+  it('référentiel : cycles, niveaux et séries gérables par le directeur', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+
+    const c1 = await app.inject({ method: 'POST', url: '/api/referentiel/cycles', headers: auth(directeur), payload: { code: 'tst', libelle: 'Cycle de test' } });
+    expect(c1.statusCode).toBe(201);
+    const cycle = c1.json() as { id: string; code: string; libelle: string };
+    expect(cycle).toMatchObject({ code: 'TST', libelle: 'Cycle de test' });
+    expect((await app.inject({ method: 'POST', url: '/api/referentiel/cycles', headers: auth(directeur), payload: { code: 'TST', libelle: 'Doublon' } })).statusCode).toBe(409);
+
+    const n1 = await app.inject({ method: 'POST', url: '/api/referentiel/niveaux', headers: auth(directeur), payload: { libelle: 'Niveau test', cycleId: cycle.id } });
+    expect(n1.statusCode).toBe(201);
+    const niveau = n1.json() as { id: string; ordre: number; cycleId: string; nbClasses: number; nbSeries: number };
+    expect(niveau).toMatchObject({ cycleId: cycle.id, nbClasses: 0, nbSeries: 0 });
+    expect(niveau.ordre).toBeGreaterThan(0);
+    expect((await app.inject({ method: 'POST', url: '/api/referentiel/niveaux', headers: auth(directeur), payload: { libelle: 'Niveau test', cycleId: cycle.id } })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'POST', url: '/api/referentiel/niveaux', headers: auth(directeur), payload: { libelle: 'X', cycleId: 'inconnu' } })).statusCode).toBe(400);
+
+    const s1 = await app.inject({ method: 'POST', url: '/api/referentiel/series', headers: auth(directeur), payload: { code: 'z', libelle: 'Série test', niveauId: niveau.id } });
+    expect(s1.statusCode).toBe(201);
+    const serie = s1.json() as { id: string; code: string; niveauId: string };
+    expect(serie).toMatchObject({ code: 'Z', niveauId: niveau.id });
+    expect((await app.inject({ method: 'POST', url: '/api/referentiel/series', headers: auth(directeur), payload: { code: 'Z', niveauId: niveau.id } })).statusCode).toBe(409);
+
+    const majCycle = await app.inject({ method: 'PATCH', url: `/api/referentiel/cycles/${cycle.id}`, headers: auth(directeur), payload: { libelle: 'Cycle de test modifié' } });
+    expect(majCycle.statusCode).toBe(200);
+    expect((majCycle.json() as { libelle: string }).libelle).toBe('Cycle de test modifié');
+    const majNiveau = await app.inject({ method: 'PATCH', url: `/api/referentiel/niveaux/${niveau.id}`, headers: auth(directeur), payload: { libelle: 'Niveau test 2', ordre: 90 } });
+    expect(majNiveau.statusCode).toBe(200);
+    expect(majNiveau.json()).toMatchObject({ libelle: 'Niveau test 2', ordre: 90 });
+    const majSerie = await app.inject({ method: 'PATCH', url: `/api/referentiel/series/${serie.id}`, headers: auth(directeur), payload: { libelle: 'Série test 2' } });
+    expect(majSerie.statusCode).toBe(200);
+    expect((majSerie.json() as { libelle: string }).libelle).toBe('Série test 2');
+
+    const ref = await app.inject({ method: 'GET', url: '/api/referentiel', headers: auth(directeur) });
+    expect(ref.statusCode).toBe(200);
+    const body = ref.json() as {
+      cycles: Array<{ id: string; nbNiveaux: number }>;
+      niveaux: Array<{ id: string; nbSeries: number; cycle: { id: string } }>;
+      series: Array<{ id: string; nbClasses: number }>;
+    };
+    expect(body.cycles.find((c) => c.id === cycle.id)).toMatchObject({ nbNiveaux: 1 });
+    expect(body.niveaux.find((n) => n.id === niveau.id)).toMatchObject({ nbSeries: 1, cycle: { id: cycle.id } });
+    expect(body.series.find((s) => s.id === serie.id)).toMatchObject({ nbClasses: 0 });
+
+    // Suppression protégée tant que des enfants existent
+    expect((await app.inject({ method: 'DELETE', url: `/api/referentiel/cycles/${cycle.id}`, headers: auth(directeur) })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'DELETE', url: `/api/referentiel/niveaux/${niveau.id}`, headers: auth(directeur) })).statusCode).toBe(409);
+    expect((await app.inject({ method: 'DELETE', url: `/api/referentiel/series/${serie.id}`, headers: auth(directeur) })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'DELETE', url: `/api/referentiel/niveaux/${niveau.id}`, headers: auth(directeur) })).statusCode).toBe(204);
+    expect((await app.inject({ method: 'DELETE', url: `/api/referentiel/cycles/${cycle.id}`, headers: auth(directeur) })).statusCode).toBe(204);
+
+    // Rôles
+    const prof = await jeton('prof.maths@le-phare.ci');
+    expect((await app.inject({ method: 'POST', url: '/api/referentiel/cycles', headers: auth(prof), payload: { code: 'ZZ', libelle: 'Interdit' } })).statusCode).toBe(403);
+    const parent = await jeton('parent1@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: '/api/referentiel', headers: auth(parent) })).statusCode).toBe(403);
+  });
+
+  it('période : date du conseil enregistrée et exposée dans le bulletin', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const liste = await app.inject({ method: 'GET', url: '/api/periodes', headers: auth(directeur) });
+    expect(liste.statusCode).toBe(200);
+    const periodes = (liste.json() as { data: Array<{ id: string; dateConseil: string | null }> }).data;
+    expect(periodes.length).toBeGreaterThan(0);
+    const periode = periodes.find((p) => p.dateConseil === null) ?? periodes[0]!;
+    const originale = periode.dateConseil;
+
+    const patch = await app.inject({ method: 'PATCH', url: `/api/periodes/${periode.id}`, headers: auth(directeur), payload: { dateConseil: '2026-01-15' } });
+    expect(patch.statusCode).toBe(200);
+    expect((patch.json() as { dateConseil: string }).dateConseil).toBe('2026-01-15');
+    expect((await app.inject({ method: 'PATCH', url: `/api/periodes/${periode.id}`, headers: auth(directeur), payload: { dateConseil: '15-01-2026' } })).statusCode).toBe(400);
+
+    const classe = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaire: { active: true } },
+      select: { id: true },
+    });
+    const bulletin = await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classe.id}?periodeId=${periode.id}`, headers: auth(directeur) });
+    expect(bulletin.statusCode).toBe(200);
+    expect((bulletin.json() as { periode: { dateConseil: string | null } }).periode.dateConseil).toBe('2026-01-15');
+
+    const pdf = await app.inject({ method: 'GET', url: `/api/bulletins/classe/${classe.id}/pdf?periodeId=${periode.id}`, headers: auth(directeur) });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers['content-type']).toContain('application/pdf');
+    expect(pdf.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+
+    const retour = await app.inject({ method: 'PATCH', url: `/api/periodes/${periode.id}`, headers: auth(directeur), payload: { dateConseil: originale } });
+    expect(retour.statusCode).toBe(200);
+  });
+});

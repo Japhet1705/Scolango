@@ -264,6 +264,7 @@ export const creerPeriodeSchema = z.object({
   dateDebut: dateIsoSchema.nullable().optional(),
   dateFin: dateIsoSchema.nullable().optional(),
   dateLimiteSaisie: dateIsoSchema.nullable().optional(),
+  dateConseil: dateIsoSchema.nullable().optional(),
   coefficient: z.coerce.number().min(0.1).max(10).optional(),
 });
 export type CreerPeriodeInput = z.infer<typeof creerPeriodeSchema>;
@@ -520,6 +521,7 @@ export const periodeSuivanteSchema = z
     dateDebut: dateIsoSchema.nullable().optional(),
     dateFin: dateIsoSchema.nullable().optional(),
     dateLimiteSaisie: dateIsoSchema.nullable().optional(),
+    dateConseil: dateIsoSchema.nullable().optional(),
     coefficient: z.coerce.number().min(0.1).max(10).optional(),
     verrouillee: z.boolean().optional(),
   })
@@ -614,6 +616,62 @@ export const inscriptionParamsSchema = z.object({
   inscriptionId: z.string().min(1, 'Inscription manquante.').max(60),
 });
 export type InscriptionParams = z.infer<typeof inscriptionParamsSchema>;
+
+// ─── Paramétrage de l'établissement (P6.5 — lot 6) ──────────────────────────
+
+export const modifierEcoleSchema = z.object({
+  nom: z.string().trim().min(2, "Le nom de l'établissement est requis.").max(120).optional(),
+  adresse: texteFacultatif(200),
+  ville: texteFacultatif(80),
+  pays: z.string().trim().min(2, 'Le pays est requis.').max(80).optional(),
+  devise: z
+    .string()
+    .trim()
+    .min(2, 'La devise est requise.')
+    .max(8)
+    .transform((v) => v.toUpperCase())
+    .optional(),
+  telephone: texteFacultatif(40),
+  email: emailFacultatif,
+  dateCartes: dateIsoSchema.nullable().optional(),
+});
+export type ModifierEcoleInput = z.infer<typeof modifierEcoleSchema>;
+
+const codeReferentielSchema = z
+  .string()
+  .trim()
+  .min(1, 'Le code est requis.')
+  .max(20, '20 caractères au maximum.')
+  .transform((v) => v.toUpperCase());
+
+export const creerCycleSchema = z.object({
+  code: codeReferentielSchema,
+  libelle: z.string().trim().min(2, 'Le libellé est requis.').max(80),
+  ministere: texteFacultatif(120),
+  dren: texteFacultatif(120),
+  iep: texteFacultatif(120),
+});
+export type CreerCycleInput = z.infer<typeof creerCycleSchema>;
+export const modifierCycleSchema = creerCycleSchema.partial();
+export type ModifierCycleInput = z.infer<typeof modifierCycleSchema>;
+
+export const creerNiveauSchema = z.object({
+  libelle: z.string().trim().min(1, 'Le libellé est requis.').max(60),
+  ordre: z.coerce.number().int().min(0).max(99).optional(),
+  cycleId: z.string().min(1, 'Le cycle est requis.').max(60),
+});
+export type CreerNiveauInput = z.infer<typeof creerNiveauSchema>;
+export const modifierNiveauSchema = creerNiveauSchema.partial();
+export type ModifierNiveauInput = z.infer<typeof modifierNiveauSchema>;
+
+export const creerSerieSchema = z.object({
+  code: codeReferentielSchema,
+  libelle: texteFacultatif(80),
+  niveauId: z.string().min(1, 'Le niveau est requis.').max(60),
+});
+export type CreerSerieInput = z.infer<typeof creerSerieSchema>;
+export const modifierSerieSchema = creerSerieSchema.partial();
+export type ModifierSerieInput = z.infer<typeof modifierSerieSchema>;
 
 // ─── États financiers (P6.5) ────────────────────────────────────────────────
 

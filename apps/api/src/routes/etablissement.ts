@@ -1,4 +1,16 @@
 import type { FastifyInstance } from 'fastify';
+import { modifierEcoleSchema } from '@scolango/domain';
+import { journaliser } from '../lib/audit.js';
+import { parseOrThrow } from '../lib/validation.js';
+
+const dateIso = (valeur: Date | null): string | null =>
+  valeur ? valeur.toISOString().slice(0, 10) : null;
+
+const enDate = (valeur: string | null | undefined): Date | null | undefined => {
+  if (valeur === undefined) return undefined;
+  if (valeur === null) return null;
+  return new Date(`${valeur}T00:00:00.000Z`);
+};
 
 const ECOLE_SELECT = {
   id: true,
@@ -10,6 +22,10 @@ const ECOLE_SELECT = {
   devise: true,
   telephone: true,
   email: true,
+  dateCartes: true,
+  logoPath: true,
+  signaturePath: true,
+  cachetPath: true,
 } as const;
 
 const ANNEE_SELECT = {
@@ -20,6 +36,10 @@ const ANNEE_SELECT = {
   active: true,
   clotureeLe: true,
 } as const;
+
+function versEcole<T extends { dateCartes: Date | null }>(ecole: T) {
+  return { ...ecole, dateCartes: dateIso(ecole.dateCartes) };
+}
 
 export async function etablissementRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', { preHandler: [app.requirePermission('etablissement.lire')] }, async (request) => {
@@ -32,7 +52,54 @@ export async function etablissementRoutes(app: FastifyInstance): Promise<void> {
         select: ANNEE_SELECT,
       }),
     ]);
-    return { ecole, annees, anneeActive: annees.find((a) => a.active) ?? null };
+    return { ecole: versEcole(ecole), annees, anneeActive: annees.find((a) => a.active) ?? null };
+  });
+
+  // Modification de l'identité de l'établissement (nom, coordonnées, devise, date des cartes)
+  app.put('/', { preHandler: [app.requirePermission('etablissement.gerer')] }, async (request) => {
+    const auth = request.authUser!;
+    const input = parseOrThrow(modifierEcoleSchema, request.body);
+    const avant = await app.prisma.ecole.findUniqueOrThrow({
+      where: { id: auth.ecoleId },
+      select: { nom: true, adresse: true, ville: true, pays: true, devise: true, telephone: true, email: true, dateCartes: true },
+    });
+
+    const donnees: {
+      nom?: string;
+      adresse?: string | null;
+      ville?: string | null;
+      pays?: string;
+      devise?: string;
+      telephone?: string | null;
+      email?: string | null;
+      dateCartes?: Date | null;
+    } = {};
+    if (input.nom !== undefined) donnees.nom = input.nom;
+    if (input.adresse !== undefined) donnees.adresse = input.adresse;
+    if (input.ville !== undefined) donnees.ville = input.ville;
+    if (input.pays !== undefined) donnees.pays = input.pays;
+    if (input.devise !== undefined) donnees.devise = input.devise;
+    if (input.telephone !== undefined) donnees.telephone = input.telephone;
+    if (input.email !== undefined) donnees.email = input.email;
+    if (input.dateCartes !== undefined) donnees.dateCartes = enDate(input.dateCartes) ?? null;
+
+    const ecole = await app.prisma.ecole.update({
+      where: { id: auth.ecoleId },
+      data: donnees,
+      select: ECOLE_SELECT,
+    });
+
+    await journaliser(app, {
+      action: 'ecole.modifier',
+      entite: 'Ecole',
+      entiteId: auth.ecoleId,
+      avant: { ...avant, dateCartes: dateIso(avant.dateCartes) },
+      apres: versEcole(ecole),
+      utilisateur: auth,
+      ip: request.ip,
+    });
+
+    return { ecole: versEcole(ecole) };
   });
 }
 

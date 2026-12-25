@@ -164,6 +164,106 @@ export function useReferentiel() {
   });
 }
 
+// ─── Paramétrage de l'établissement (P6.5 — lot 6 / lot 3) ─────────────────
+
+export function useModifierEcole() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      nom?: string;
+      adresse?: string | null;
+      ville?: string | null;
+      pays?: string;
+      devise?: string;
+      telephone?: string | null;
+      email?: string | null;
+      dateCartes?: string | null;
+    }) =>
+      apiFetch<{ ecole: EtablissementInfo['ecole'] }>('/etablissement', { method: 'PUT', body: payload }),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['etablissement'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
+function useMutationReferentiel<TVariables>(
+  mutationFn: (variables: TVariables) => Promise<unknown>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['referentiel'] }),
+        queryClient.invalidateQueries({ queryKey: ['classes'] }),
+        queryClient.invalidateQueries({ queryKey: ['journal'] }),
+      ]);
+    },
+  });
+}
+
+export interface CyclePayload {
+  code?: string;
+  libelle?: string;
+  ministere?: string | null;
+  dren?: string | null;
+  iep?: string | null;
+}
+
+export function useCreerCycle() {
+  return useMutationReferentiel((payload: CyclePayload) =>
+    apiFetch('/referentiel/cycles', { method: 'POST', body: payload }));
+}
+export function useModifierCycle() {
+  return useMutationReferentiel(({ id, ...payload }: { id: string } & CyclePayload) =>
+    apiFetch(`/referentiel/cycles/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }));
+}
+export function useSupprimerCycle() {
+  return useMutationReferentiel((id: string) =>
+    apiFetch(`/referentiel/cycles/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+}
+
+export interface NiveauPayload {
+  libelle?: string;
+  ordre?: number;
+  cycleId?: string;
+}
+
+export function useCreerNiveau() {
+  return useMutationReferentiel((payload: NiveauPayload) =>
+    apiFetch('/referentiel/niveaux', { method: 'POST', body: payload }));
+}
+export function useModifierNiveau() {
+  return useMutationReferentiel(({ id, ...payload }: { id: string } & NiveauPayload) =>
+    apiFetch(`/referentiel/niveaux/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }));
+}
+export function useSupprimerNiveau() {
+  return useMutationReferentiel((id: string) =>
+    apiFetch(`/referentiel/niveaux/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+}
+
+export interface SeriePayload {
+  code?: string;
+  libelle?: string | null;
+  niveauId?: string;
+}
+
+export function useCreerSerie() {
+  return useMutationReferentiel((payload: SeriePayload) =>
+    apiFetch('/referentiel/series', { method: 'POST', body: payload }));
+}
+export function useModifierSerie() {
+  return useMutationReferentiel(({ id, ...payload }: { id: string } & SeriePayload) =>
+    apiFetch(`/referentiel/series/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }));
+}
+export function useSupprimerSerie() {
+  return useMutationReferentiel((id: string) =>
+    apiFetch(`/referentiel/series/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+}
+
 /** Crée une classe (et ses matières, frais) puis rafraîchit les listes concernées. */
 export function useCreerClasse() {
   const queryClient = useQueryClient();

@@ -88,6 +88,7 @@ export interface BulletinsClasse {
     dateDebut: string | null;
     dateFin: string | null;
     dateLimiteSaisie: string | null;
+    dateConseil: string | null;
     verrouillee: boolean;
   };
   classe: { id: string; nom: string; niveau: string; serie: string | null; effectif: number };
@@ -160,6 +161,7 @@ export async function construireBulletinsClasse(
         dateDebut: true,
         dateFin: true,
         dateLimiteSaisie: true,
+        dateConseil: true,
         verrouillee: true,
       },
     }),
@@ -393,6 +395,7 @@ export async function construireBulletinsClasse(
       dateDebut: dateIso(periode.dateDebut),
       dateFin: dateIso(periode.dateFin),
       dateLimiteSaisie: dateIso(periode.dateLimiteSaisie),
+      dateConseil: dateIso(periode.dateConseil),
       verrouillee: periode.verrouillee,
     },
     classe: {

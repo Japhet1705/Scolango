@@ -108,6 +108,8 @@ model Ecole {
   logoPath      String?
   signaturePath String?
   cachetPath    String?
+  dateCartes    DateTime? @db.Date
+  parametres    Json?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -420,6 +422,7 @@ model Periode {
   dateDebut         DateTime?   @db.Date
   dateFin           DateTime?   @db.Date
   dateLimiteSaisie  DateTime?
+  dateConseil       DateTime?   @db.Date
   verrouillee       Boolean     @default(false)
   coefficient       Float       @default(1)
   createdAt         DateTime    @default(now())

@@ -35,6 +35,7 @@ interface PeriodeChargee {
   dateDebut: Date | null;
   dateFin: Date | null;
   dateLimiteSaisie: Date | null;
+  dateConseil: Date | null;
   verrouillee: boolean;
   coefficient: number;
   _count: { notes: number };
@@ -49,6 +50,7 @@ function versPeriode(p: PeriodeChargee) {
     dateDebut: dateIso(p.dateDebut),
     dateFin: dateIso(p.dateFin),
     dateLimiteSaisie: dateIso(p.dateLimiteSaisie),
+    dateConseil: dateIso(p.dateConseil),
     verrouillee: p.verrouillee,
     coefficient: p.coefficient,
     nbNotes: p._count.notes,
@@ -63,6 +65,7 @@ const SELECT_PERIODE = {
   dateDebut: true,
   dateFin: true,
   dateLimiteSaisie: true,
+  dateConseil: true,
   verrouillee: true,
   coefficient: true,
   _count: { select: { notes: true } },
@@ -139,6 +142,7 @@ export async function periodesRoutes(app: FastifyInstance): Promise<void> {
         dateDebut: enDate(input.dateDebut ?? null) ?? null,
         dateFin: enDate(input.dateFin ?? null) ?? null,
         dateLimiteSaisie: enDate(input.dateLimiteSaisie ?? null) ?? null,
+        dateConseil: enDate(input.dateConseil ?? null) ?? null,
         coefficient: input.coefficient ?? 1,
         verrouillee: false,
       },
@@ -185,6 +189,7 @@ export async function periodesRoutes(app: FastifyInstance): Promise<void> {
       dateDebut?: Date | null;
       dateFin?: Date | null;
       dateLimiteSaisie?: Date | null;
+      dateConseil?: Date | null;
       coefficient?: number;
     } = {};
     if (input.nom !== undefined) donnees.nom = input.nom;
@@ -193,6 +198,7 @@ export async function periodesRoutes(app: FastifyInstance): Promise<void> {
     if (input.dateDebut !== undefined) donnees.dateDebut = enDate(input.dateDebut) ?? null;
     if (input.dateFin !== undefined) donnees.dateFin = enDate(input.dateFin) ?? null;
     if (input.dateLimiteSaisie !== undefined) donnees.dateLimiteSaisie = enDate(input.dateLimiteSaisie) ?? null;
+    if (input.dateConseil !== undefined) donnees.dateConseil = enDate(input.dateConseil) ?? null;
     if (input.coefficient !== undefined) donnees.coefficient = input.coefficient;
 
     const maj = await app.prisma.periode.update({

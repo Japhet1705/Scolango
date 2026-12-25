@@ -16,11 +16,13 @@ export function CarteEleve({
   ecoleNom,
   ecoleVille,
   anneeLibelle,
+  dateCartes,
   eleve,
 }: {
   ecoleNom: string;
   ecoleVille?: string | null;
   anneeLibelle: string;
+  dateCartes?: string | null;
   eleve: EleveCarte;
 }) {
   return (
@@ -79,7 +81,8 @@ export function CarteEleve({
 
       <footer className="flex items-center justify-between gap-3 border-t border-line px-3.5 py-1.5 text-[9px] text-muted">
         <span className="truncate">
-          Valable pour l’année scolaire {anneeLibelle}
+          Année scolaire {anneeLibelle}
+          {dateCartes ? ` · Émise le ${formatDate(dateCartes)}` : ''}
           {ecoleVille ? ` · ${ecoleVille}` : ''}
         </span>
         <span className="shrink-0 italic">Le Proviseur</span>

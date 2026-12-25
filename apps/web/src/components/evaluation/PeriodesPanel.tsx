@@ -61,6 +61,7 @@ export function PeriodesPanel({
   const [dateDebut, setDateDebut] = useState('');
   const [dateFin, setDateFin] = useState('');
   const [dateLimite, setDateLimite] = useState('');
+  const [dateConseil, setDateConseil] = useState('');
   const [coefficient, setCoefficient] = useState('1');
   const [erreursChamps, setErreursChamps] = useState<Record<string, string>>({});
   const [erreurGlobale, setErreurGlobale] = useState<string | null>(null);
@@ -78,6 +79,7 @@ export function PeriodesPanel({
     setDateDebut('');
     setDateFin('');
     setDateLimite('');
+    setDateConseil('');
     setCoefficient('1');
     setErreursChamps({});
     setErreurGlobale(null);
@@ -92,6 +94,7 @@ export function PeriodesPanel({
     setDateDebut(periode.dateDebut ?? '');
     setDateFin(periode.dateFin ?? '');
     setDateLimite(periode.dateLimiteSaisie ?? '');
+    setDateConseil(periode.dateConseil ?? '');
     setCoefficient(String(periode.coefficient));
     setErreursChamps({});
     setErreurGlobale(null);
@@ -133,6 +136,7 @@ export function PeriodesPanel({
       dateDebut: dateDebut || null,
       dateFin: dateFin || null,
       dateLimiteSaisie: dateLimite || null,
+      dateConseil: dateConseil || null,
       ...(ordreNombre !== undefined ? { ordre: ordreNombre } : {}),
     };
 
@@ -247,6 +251,9 @@ export function PeriodesPanel({
                     <span className="text-[12.5px] text-muted">
                       {periode.dateLimiteSaisie ? formatDate(periode.dateLimiteSaisie) : '—'}
                     </span>
+                    {periode.dateConseil ? (
+                      <p className="text-[11.5px] text-muted">Conseil : {formatDate(periode.dateConseil)}</p>
+                    ) : null}
                   </Td>
                   <Td className="text-right">
                     <span className="font-mono text-[12.5px] text-ink-2 tabular">{periode.nbNotes}</span>
@@ -358,6 +365,16 @@ export function PeriodesPanel({
               onChange={(evenement) => setDateLimite(evenement.target.value)}
               error={erreursChamps.dateLimiteSaisie}
               hint="Après cette date, la saisie est signalée comme en retard."
+            />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Date du conseil"
+              type="date"
+              value={dateConseil}
+              onChange={(evenement) => setDateConseil(evenement.target.value)}
+              error={erreursChamps.dateConseil}
+              hint="Imprimée sur le bulletin (séance du conseil de classe)."
             />
           </div>
           <div className="max-w-[180px]">
