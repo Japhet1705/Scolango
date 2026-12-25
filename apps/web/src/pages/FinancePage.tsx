@@ -7,9 +7,10 @@ import { SituationPanel } from '@/components/finance/SituationPanel';
 import { PaiementsPanel } from '@/components/finance/PaiementsPanel';
 import { RemisesPanel } from '@/components/finance/RemisesPanel';
 import { FraisPanel } from '@/components/finance/FraisPanel';
+import { EtatsPanel } from '@/components/finance/EtatsPanel';
 import { MesFinancesPanel } from '@/components/finance/MesFinancesPanel';
 
-type Onglet = 'situation' | 'paiements' | 'remises' | 'frais';
+type Onglet = 'situation' | 'paiements' | 'remises' | 'frais' | 'etats';
 
 export function FinancePage() {
   const { auth } = useAuth();
@@ -41,6 +42,7 @@ export function FinancePage() {
     { id: 'paiements', label: 'Encaissements' },
     { id: 'remises', label: 'Remises' },
     { id: 'frais', label: 'Frais & échéances' },
+    { id: 'etats', label: 'États & bilans' },
   ];
 
   const listeClasses = classes.data?.data ?? [];
@@ -79,6 +81,8 @@ export function FinancePage() {
 
       {onglet === 'frais' ? (
         <FraisPanel peutGerer={peutGerer} />
+      ) : onglet === 'etats' ? (
+        <EtatsPanel classes={listeClasses} />
       ) : classes.isLoading ? (
         <div className="space-y-4" aria-busy="true">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

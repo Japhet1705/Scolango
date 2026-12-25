@@ -22,7 +22,7 @@ function selectClasse(anneeScolaireId: string) {
         id: true,
         libelle: true,
         ordre: true,
-        cycle: { select: { code: true, libelle: true } },
+        cycle: { select: { id: true, code: true, libelle: true } },
       },
     },
     serie: { select: { id: true, code: true, libelle: true } },

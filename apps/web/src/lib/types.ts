@@ -103,7 +103,7 @@ export interface ClasseItem {
   capacite: number | null;
   effectif: number;
   anneeScolaire?: { id: string; libelle: string };
-  niveau: { id: string; libelle: string; ordre: number; cycle: { code: string; libelle: string } };
+  niveau: { id: string; libelle: string; ordre: number; cycle: { id: string; code: string; libelle: string } };
   serie: { id: string; code: string; libelle: string | null } | null;
   profPrincipal: { id: string; nom: string; prenom: string; specialite: string | null } | null;
   matieres: Array<{
@@ -240,7 +240,7 @@ export interface Referentiel {
     id: string;
     libelle: string;
     ordre: number;
-    cycle: { code: string; libelle: string };
+    cycle: { id: string; code: string; libelle: string };
   }>;
   series: Array<{ id: string; code: string; libelle: string | null; niveauId: string }>;
   matieres: Array<{ id: string; code: string; nom: string; groupe: string | null }>;
@@ -1155,6 +1155,109 @@ export interface InscriptionOptionAnnee {
   dateFin: string;
   dejaInscrit: boolean;
   classes: Array<{ id: string; nom: string; niveau: string; serie: string | null }>;
+}
+
+// ─── États financiers (P6.5) ────────────────────────────────────────────────
+
+export interface SousSeuilLigne {
+  eleveId: string;
+  matricule: string;
+  nom: string;
+  prenom: string;
+  classe: { id: string; nom: string };
+  cycle: { id: string; libelle: string } | null;
+  montantDu: number;
+  paye: number;
+  reste: number;
+  pourcentage: number;
+  tuteur: { nom: string; prenom: string; telephone: string | null; lien: string } | null;
+}
+
+export interface SousSeuilResponse {
+  annee: { id: string; libelle: string };
+  devise: string;
+  mode: 'montant' | 'pourcentage';
+  seuil: number;
+  effectif: number;
+  nbSousSeuil: number;
+  montantDuTotal: number;
+  payeTotal: number;
+  resteTotal: number;
+  data: SousSeuilLigne[];
+}
+
+export interface EtatInscriptionsResponse {
+  annee: { id: string; libelle: string };
+  devise: string;
+  classes: Array<{
+    classeId: string;
+    classe: string;
+    cycle: { id: string; libelle: string } | null;
+    effectif: number;
+    du: number;
+    encaisse: number;
+    reste: number;
+    taux: number | null;
+  }>;
+  total: { effectif: number; du: number; encaisse: number; reste: number; taux: number | null };
+}
+
+export interface BilanTotaux {
+  facture: number;
+  remise: number;
+  montantDu: number;
+  encaisse: number;
+  reste: number;
+  taux: number | null;
+}
+
+export interface BilanParCycleResponse {
+  annee: { id: string; libelle: string };
+  devise: string;
+  cycles: Array<
+    BilanTotaux & {
+      cycleId: string;
+      libelle: string;
+      niveaux: Array<
+        BilanTotaux & {
+          niveauId: string;
+          libelle: string;
+          ordre: number;
+          classes: Array<BilanTotaux & { classeId: string; nom: string; effectif: number }>;
+        }
+      >;
+    }
+  >;
+  total: BilanTotaux & { effectif: number };
+}
+
+export interface CaisseResponse {
+  date: string;
+  annee: { id: string; libelle: string } | null;
+  devise: string;
+  encaissements: { nb: number; montant: number };
+  annulations: { nb: number; montant: number };
+  net: number;
+  parMode: Array<{
+    mode: string;
+    nbEncaisse: number;
+    montantEncaisse: number;
+    nbAnnules: number;
+    montantAnnule: number;
+    net: number;
+  }>;
+  journal: Array<{
+    id: string;
+    heure: string;
+    recuNumero: string;
+    eleve: { nom: string; prenom: string; matricule: string };
+    classe: string | null;
+    type: string;
+    mode: string;
+    montant: number;
+    statut: string;
+    motifAnnulation: string | null;
+  }>;
 }
 
 export type { Permission, Role, TypeNote };

@@ -25,6 +25,7 @@ import { presencesRoutes } from './routes/presences.js';
 import { disciplineRoutes } from './routes/discipline.js';
 import { emploiDuTempsRoutes } from './routes/emploi-du-temps.js';
 import { financeRoutes } from './routes/finance.js';
+import { etatsFinanceRoutes } from './routes/etats-finance.js';
 import { pilotageRoutes } from './routes/pilotage.js';
 import { referentielRoutes } from './routes/referentiel.js';
 import { elevesRoutes } from './routes/eleves.js';
@@ -153,6 +154,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(disciplineRoutes, { prefix: '/api/discipline' });
   await app.register(emploiDuTempsRoutes, { prefix: '/api/emploi-du-temps' });
   await app.register(financeRoutes, { prefix: '/api/finance' });
+  await app.register(etatsFinanceRoutes, { prefix: '/api/finance/etats' });
   await app.register(pilotageRoutes, { prefix: '/api/pilotage' });
   await app.register(referentielRoutes, { prefix: '/api/referentiel' });
   await app.register(elevesRoutes, { prefix: '/api/eleves' });

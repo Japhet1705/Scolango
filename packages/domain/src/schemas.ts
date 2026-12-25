@@ -614,3 +614,24 @@ export const inscriptionParamsSchema = z.object({
   inscriptionId: z.string().min(1, 'Inscription manquante.').max(60),
 });
 export type InscriptionParams = z.infer<typeof inscriptionParamsSchema>;
+
+// ─── États financiers (P6.5) ────────────────────────────────────────────────
+
+export const etatsSousSeuilQuerySchema = z.object({
+  classeId: z.string().min(1).max(60).optional(),
+  cycleId: z.string().min(1).max(60).optional(),
+  mode: z.enum(['montant', 'pourcentage']).optional(),
+  seuil: z.coerce.number().min(0, 'Seuil négatif interdit.').max(1_000_000_000).optional(),
+});
+export type EtatsSousSeuilQuery = z.infer<typeof etatsSousSeuilQuerySchema>;
+
+export const etatsFinanceQuerySchema = z.object({
+  classeId: z.string().min(1).max(60).optional(),
+  cycleId: z.string().min(1).max(60).optional(),
+});
+export type EtatsFinanceQuery = z.infer<typeof etatsFinanceQuerySchema>;
+
+export const caisseQuerySchema = z.object({
+  date: dateIsoSchema.optional(),
+});
+export type CaisseQuery = z.infer<typeof caisseQuerySchema>;

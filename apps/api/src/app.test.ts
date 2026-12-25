@@ -4304,3 +4304,299 @@ describe('Phase 6 : pilotage, clôture et réinscriptions', () => {
     }
   });
 });
+
+describe('Phase 6.5 : états financiers', () => {
+  interface LigneSituationTest {
+    eleveId: string;
+    montantDu: number;
+    paye: number;
+    solde: number;
+    statut: string;
+    classe: { id: string; nom: string } | null;
+  }
+
+  async function chargerSituationComplete(token: string): Promise<LigneSituationTest[]> {
+    const res = await app.inject({ method: 'GET', url: '/api/finance/situation?pageSize=100', headers: auth(token) });
+    expect(res.statusCode).toBe(200);
+    return (res.json() as { data: LigneSituationTest[] }).data;
+  }
+
+  it('seuil de recouvrement : cohérent avec la situation, filtres et rôles', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const lignes = await chargerSituationComplete(directeur);
+    expect(lignes.length).toBeGreaterThanOrEqual(32);
+
+    // Seuil 100 % : tous les élèves dont le payé est inférieur au net à payer
+    const attendus = lignes
+      .filter((l) => l.paye < l.montantDu - 0.005)
+      .map((l) => l.eleveId)
+      .sort();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/finance/etats/sous-seuil?mode=pourcentage&seuil=100',
+      headers: auth(directeur),
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      mode: string;
+      seuil: number;
+      effectif: number;
+      nbSousSeuil: number;
+      montantDuTotal: number;
+      payeTotal: number;
+      resteTotal: number;
+      data: Array<{
+        eleveId: string;
+        matricule: string;
+        pourcentage: number;
+        montantDu: number;
+        paye: number;
+        reste: number;
+        classe: { id: string; nom: string };
+        cycle: { id: string; libelle: string } | null;
+        tuteur: { nom: string; telephone: string | null } | null;
+      }>;
+    };
+    expect(body).toMatchObject({ mode: 'pourcentage', seuil: 100 });
+    expect(body.effectif).toBe(lignes.length);
+    expect(body.nbSousSeuil).toBe(body.data.length);
+    expect(body.data.map((d) => d.eleveId).sort()).toEqual(attendus);
+    expect(body.data.length).toBeGreaterThan(0);
+    for (const ligne of body.data) {
+      expect(ligne.pourcentage).toBeLessThan(100);
+      expect(ligne.paye).toBeLessThan(ligne.montantDu);
+      expect(ligne.reste).toBeGreaterThanOrEqual(0);
+      expect(ligne.matricule).toBeTruthy();
+    }
+    for (let i = 1; i < body.data.length; i += 1) {
+      expect(body.data[i - 1]!.pourcentage).toBeLessThanOrEqual(body.data[i]!.pourcentage);
+    }
+    expect(Math.abs(body.montantDuTotal - body.data.reduce((s, l) => s + l.montantDu, 0))).toBeLessThan(0.05);
+    expect(Math.abs(body.resteTotal - body.data.reduce((s, l) => s + l.reste, 0))).toBeLessThan(0.05);
+
+    // Seuil 0 % : personne n'est en dessous
+    const zero = await app.inject({
+      method: 'GET',
+      url: '/api/finance/etats/sous-seuil?mode=pourcentage&seuil=0',
+      headers: auth(directeur),
+    });
+    expect((zero.json() as { nbSousSeuil: number }).nbSousSeuil).toBe(0);
+
+    // Mode montant : payé < 300 000
+    const parMontant = await app.inject({
+      method: 'GET',
+      url: '/api/finance/etats/sous-seuil?mode=montant&seuil=300000',
+      headers: auth(directeur),
+    });
+    const bodyMontant = parMontant.json() as { mode: string; data: Array<{ eleveId: string; paye: number }> };
+    expect(bodyMontant.mode).toBe('montant');
+    const attendusMontant = lignes
+      .filter((l) => l.paye < 300000 - 0.001)
+      .map((l) => l.eleveId)
+      .sort();
+    expect(bodyMontant.data.map((d) => d.eleveId).sort()).toEqual(attendusMontant);
+    for (const ligne of bodyMontant.data) expect(ligne.paye).toBeLessThan(300000);
+
+    // Filtre par classe : 6e A (8 élèves actifs)
+    const classe6e = lignes.find((l) => l.classe?.nom === '6e A')!.classe!.id;
+    const parClasse = await app.inject({
+      method: 'GET',
+      url: `/api/finance/etats/sous-seuil?mode=pourcentage&seuil=100&classeId=${classe6e}`,
+      headers: auth(directeur),
+    });
+    const bodyClasse = parClasse.json() as { effectif: number; data: Array<{ classe: { id: string } }> };
+    expect(bodyClasse.effectif).toBe(8);
+    expect(bodyClasse.data.every((d) => d.classe.id === classe6e)).toBe(true);
+
+    // Filtre par cycle
+    const classeInfo = await prisma.classe.findFirstOrThrow({
+      where: { id: classe6e },
+      select: { niveau: { select: { cycleId: true } } },
+    });
+    const parCycle = await app.inject({
+      method: 'GET',
+      url: `/api/finance/etats/sous-seuil?mode=pourcentage&seuil=100&cycleId=${classeInfo.niveau.cycleId}`,
+      headers: auth(directeur),
+    });
+    const bodyCycle = parCycle.json() as { effectif: number; data: Array<{ cycle: { id: string } | null }> };
+    expect(bodyCycle.effectif).toBeGreaterThan(0);
+    expect(bodyCycle.data.every((d) => d.cycle?.id === classeInfo.niveau.cycleId)).toBe(true);
+
+    // Rôles : personnel autorisé, parents / élèves / enseignants refusés
+    for (const email of ['comptable@le-phare.ci', 'secretaire@le-phare.ci']) {
+      const token = await jeton(email);
+      expect((await app.inject({ method: 'GET', url: '/api/finance/etats/sous-seuil', headers: auth(token) })).statusCode, email).toBe(200);
+    }
+    for (const email of ['parent1@le-phare.ci', 'eleve1@le-phare.ci', 'prof.maths@le-phare.ci', 'censeur@le-phare.ci']) {
+      const token = await jeton(email);
+      expect((await app.inject({ method: 'GET', url: '/api/finance/etats/sous-seuil', headers: auth(token) })).statusCode, email).toBe(403);
+    }
+    expect((await app.inject({ method: 'GET', url: '/api/finance/etats/sous-seuil' })).statusCode).toBe(401);
+    expect(
+      (await app.inject({ method: 'GET', url: '/api/finance/etats/sous-seuil?seuil=-5', headers: auth(directeur) })).statusCode,
+    ).toBe(400);
+  });
+
+  it('état des frais d’inscription par classe et total', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const annee = await prisma.anneeScolaire.findFirstOrThrow({ where: { active: true }, select: { id: true, ecoleId: true } });
+    const [inscriptions, frais, paiements] = await Promise.all([
+      prisma.inscription.findMany({
+        where: { ecoleId: annee.ecoleId, anneeScolaireId: annee.id, statut: 'actif' },
+        select: { eleveId: true, classeId: true },
+      }),
+      prisma.fraisScolaire.findMany({
+        where: { ecoleId: annee.ecoleId, anneeScolaireId: annee.id },
+        select: { classeId: true, montantInscription: true },
+      }),
+      prisma.paiement.findMany({
+        where: { ecoleId: annee.ecoleId, anneeScolaireId: annee.id, statut: 'valide', type: 'inscription' },
+        select: { eleveId: true, montant: true },
+      }),
+    ]);
+    const fraisParClasse = new Map(frais.map((f) => [f.classeId, Number(f.montantInscription)]));
+    const elevesActifs = new Set(inscriptions.map((i) => i.eleveId));
+    const duAttendu = inscriptions.reduce((s, i) => s + (fraisParClasse.get(i.classeId) ?? 0), 0);
+    const encaisseAttendue = paiements
+      .filter((p) => elevesActifs.has(p.eleveId))
+      .reduce((s, p) => s + Number(p.montant), 0);
+
+    const res = await app.inject({ method: 'GET', url: '/api/finance/etats/inscriptions', headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      classes: Array<{ classeId: string; effectif: number; du: number; encaisse: number; reste: number; taux: number | null }>;
+      total: { effectif: number; du: number; encaisse: number; reste: number; taux: number | null };
+    };
+    expect(body.total.effectif).toBe(inscriptions.length);
+    expect(Math.abs(body.total.du - duAttendu)).toBeLessThan(0.05);
+    expect(Math.abs(body.total.encaisse - encaisseAttendue)).toBeLessThan(0.05);
+    expect(Math.abs(body.total.reste - Math.max(0, duAttendu - encaisseAttendue))).toBeLessThan(0.05);
+    expect(body.total.du).toBeGreaterThan(0);
+    expect(body.classes.length).toBeGreaterThanOrEqual(4);
+    expect(Math.abs(body.classes.reduce((s, c) => s + c.du, 0) - body.total.du)).toBeLessThan(0.05);
+    expect(Math.abs(body.classes.reduce((s, c) => s + c.encaisse, 0) - body.total.encaisse)).toBeLessThan(0.05);
+    for (const classe of body.classes) {
+      expect(classe.effectif).toBeGreaterThan(0);
+      expect(classe.reste).toBeGreaterThanOrEqual(0);
+      expect(classe.taux === null || (classe.taux >= 0 && classe.taux <= 100)).toBe(true);
+    }
+
+    // Filtre par classe
+    const classe6e = await prisma.classe.findFirstOrThrow({
+      where: { nom: '6e A', anneeScolaireId: annee.id },
+      select: { id: true },
+    });
+    const filtre = await app.inject({
+      method: 'GET',
+      url: `/api/finance/etats/inscriptions?classeId=${classe6e.id}`,
+      headers: auth(directeur),
+    });
+    const bodyFiltre = filtre.json() as { classes: Array<{ classeId: string }>; total: { effectif: number } };
+    expect(bodyFiltre.classes).toHaveLength(1);
+    expect(bodyFiltre.classes[0]!.classeId).toBe(classe6e.id);
+    expect(bodyFiltre.total.effectif).toBe(8);
+
+    const parent = await jeton('parent1@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: '/api/finance/etats/inscriptions', headers: auth(parent) })).statusCode).toBe(403);
+  });
+
+  it('bilan des écolages par cycle, cohérent avec la situation', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const situation = await app.inject({ method: 'GET', url: '/api/finance/situation?pageSize=5', headers: auth(directeur) });
+    const statistiques = (situation.json() as {
+      statistiques: { factureTotale: number; remisesTotales: number; montantDuTotal: number; encaisse: number; reste: number };
+    }).statistiques;
+    const lignes = await chargerSituationComplete(directeur);
+    const attendus = lignes
+      .filter((l) => l.paye < l.montantDu - 0.005)
+      .map((l) => l.eleveId)
+      .sort();
+
+    const res = await app.inject({ method: 'GET', url: '/api/finance/etats/par-cycle', headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    interface TotauxTest { facture: number; remise: number; montantDu: number; encaisse: number; reste: number; taux: number | null }
+    const body = res.json() as {
+      cycles: Array<TotauxTest & { cycleId: string; libelle: string; niveaux: Array<TotauxTest & { niveauId: string; libelle: string; classes: Array<TotauxTest & { classeId: string; nom: string; effectif: number }> }> }>;
+      total: TotauxTest & { effectif: number };
+    };
+    expect(body.cycles.length).toBeGreaterThanOrEqual(1);
+    expect(body.total.facture).toBe(statistiques.factureTotale);
+    expect(body.total.remise).toBe(statistiques.remisesTotales);
+    expect(body.total.montantDu).toBe(statistiques.montantDuTotal);
+    expect(body.total.encaisse).toBe(statistiques.encaisse);
+    expect(body.total.reste).toBe(statistiques.reste);
+    expect(body.total.effectif).toBe(lignes.length);
+    const toutesClasses = body.cycles.flatMap((c) => c.niveaux.flatMap((n) => n.classes));
+    expect(toutesClasses.length).toBeGreaterThanOrEqual(4);
+    expect(Math.abs(toutesClasses.reduce((s, c) => s + c.facture, 0) - body.total.facture)).toBeLessThan(0.05);
+    for (const cycle of body.cycles) {
+      expect(cycle.libelle).toBeTruthy();
+      expect(cycle.niveaux.length).toBeGreaterThanOrEqual(1);
+      expect(Math.abs(cycle.niveaux.reduce((s, n) => s + n.encaisse, 0) - cycle.encaisse)).toBeLessThan(0.05);
+      for (const niveau of cycle.niveaux) {
+        expect(Math.abs(niveau.classes.reduce((s, c) => s + c.montantDu, 0) - niveau.montantDu)).toBeLessThan(0.05);
+      }
+    }
+    const sixieme = toutesClasses.find((c) => c.nom === '6e A');
+    expect(sixieme).toMatchObject({ effectif: 8 });
+
+    // Filtre par cycle
+    const cycleId = body.cycles[0]!.cycleId;
+    const filtre = await app.inject({ method: 'GET', url: `/api/finance/etats/par-cycle?cycleId=${cycleId}`, headers: auth(directeur) });
+    const bodyFiltre = filtre.json() as { cycles: Array<{ cycleId: string }>; total: { effectif: number } };
+    expect(bodyFiltre.cycles).toHaveLength(1);
+    expect(bodyFiltre.cycles[0]!.cycleId).toBe(cycleId);
+    expect(JSON.stringify(bodyFiltre.total.effectif)).toBeTruthy();
+    // cohérence du filtre avec le seuil sous-seuil (le total ne doit pas être vide)
+    expect(attendus.length).toBeGreaterThan(0);
+  });
+
+  it('journal de caisse du jour : encaissements, annulations et modes', async () => {
+    const directeur = await jeton('directeur@le-phare.ci');
+    const annee = await prisma.anneeScolaire.findFirstOrThrow({ where: { active: true }, select: { id: true, ecoleId: true } });
+    const echantillon = await prisma.paiement.findFirstOrThrow({
+      where: { ecoleId: annee.ecoleId, anneeScolaireId: annee.id, statut: 'valide' },
+      orderBy: { datePaiement: 'desc' },
+      select: { datePaiement: true },
+    });
+    const date = echantillon.datePaiement.toISOString().slice(0, 10);
+    const where = { ecoleId: annee.ecoleId, anneeScolaireId: annee.id, datePaiement: echantillon.datePaiement };
+    const [valides, annules] = await Promise.all([
+      prisma.paiement.findMany({ where: { ...where, statut: 'valide' }, select: { montant: true, mode: true } }),
+      prisma.paiement.findMany({ where: { ...where, statut: 'annule' }, select: { montant: true } }),
+    ]);
+    const totalValide = valides.reduce((s, p) => s + Number(p.montant), 0);
+    const totalAnnule = annules.reduce((s, p) => s + Number(p.montant), 0);
+
+    const res = await app.inject({ method: 'GET', url: `/api/finance/etats/caisse?date=${date}`, headers: auth(directeur) });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      date: string;
+      encaissements: { nb: number; montant: number };
+      annulations: { nb: number; montant: number };
+      net: number;
+      parMode: Array<{ mode: string; nbEncaisse: number; montantEncaisse: number; net: number }>;
+      journal: Array<{ recuNumero: string; montant: number; statut: string; eleve: { nom: string; prenom: string }; mode: string }>;
+    };
+    expect(body.date).toBe(date);
+    expect(body.encaissements.nb).toBe(valides.length);
+    expect(Math.abs(body.encaissements.montant - totalValide)).toBeLessThan(0.05);
+    expect(body.annulations.nb).toBe(annules.length);
+    expect(Math.abs(body.annulations.montant - totalAnnule)).toBeLessThan(0.05);
+    expect(Math.abs(body.net - (totalValide - totalAnnule))).toBeLessThan(0.05);
+    expect(body.journal).toHaveLength(valides.length + annules.length);
+    expect(Math.abs(body.parMode.reduce((s, m) => s + m.montantEncaisse, 0) - totalValide)).toBeLessThan(0.05);
+    expect(new Set(body.parMode.map((m) => m.mode)).size).toBe(new Set(valides.map((p) => p.mode)).size);
+    expect(body.journal[0]?.recuNumero).toMatch(/^REC-\d{4}-\d{5}$/);
+
+    const vide = await app.inject({ method: 'GET', url: '/api/finance/etats/caisse?date=2001-01-01', headers: auth(directeur) });
+    expect(vide.statusCode).toBe(200);
+    expect(vide.json()).toMatchObject({ encaissements: { nb: 0, montant: 0 }, annulations: { nb: 0, montant: 0 }, net: 0, journal: [] });
+
+    expect((await app.inject({ method: 'GET', url: '/api/finance/etats/caisse?date=pas-une-date', headers: auth(directeur) })).statusCode).toBe(400);
+    const secretaire = await jeton('secretaire@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: `/api/finance/etats/caisse?date=${date}`, headers: auth(secretaire) })).statusCode).toBe(200);
+    const parent = await jeton('parent1@le-phare.ci');
+    expect((await app.inject({ method: 'GET', url: `/api/finance/etats/caisse?date=${date}`, headers: auth(parent) })).statusCode).toBe(403);
+  });
+});

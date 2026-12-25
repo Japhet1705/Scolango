@@ -55,6 +55,10 @@ import type {
   ClotureResultat,
   InscriptionOptionAnnee,
   StatistiquesPilotage,
+  SousSeuilResponse,
+  EtatInscriptionsResponse,
+  BilanParCycleResponse,
+  CaisseResponse,
   SituationFinanciereResponse,
   SuiviPresences,
   TypeNote,
@@ -1078,5 +1082,53 @@ export function useChangerClasseEleve(eleveId: string) {
     onSuccess: async () => {
       await invaliderInscriptionsEleve(queryClient, eleveId);
     },
+  });
+}
+
+// ─── États financiers (P6.5 — lot 1) ────────────────────────────────────────
+
+export interface ParametresSousSeuil {
+  classeId?: string;
+  cycleId?: string;
+  mode: 'montant' | 'pourcentage';
+  seuil: number;
+}
+
+export function useSousSeuil(params: ParametresSousSeuil) {
+  const recherche = new URLSearchParams();
+  recherche.set('mode', params.mode);
+  recherche.set('seuil', String(params.seuil));
+  if (params.classeId) recherche.set('classeId', params.classeId);
+  if (params.cycleId) recherche.set('cycleId', params.cycleId);
+  return useQuery({
+    queryKey: ['finance', 'etats', 'sous-seuil', params.mode, params.seuil, params.classeId ?? '', params.cycleId ?? ''],
+    queryFn: () => apiFetch<SousSeuilResponse>(`/finance/etats/sous-seuil?${recherche.toString()}`),
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+export function useEtatInscriptions() {
+  return useQuery({
+    queryKey: ['finance', 'etats', 'inscriptions'],
+    queryFn: () => apiFetch<EtatInscriptionsResponse>('/finance/etats/inscriptions'),
+    retry: false,
+  });
+}
+
+export function useBilanParCycle() {
+  return useQuery({
+    queryKey: ['finance', 'etats', 'par-cycle'],
+    queryFn: () => apiFetch<BilanParCycleResponse>('/finance/etats/par-cycle'),
+    retry: false,
+  });
+}
+
+export function useCaisse(date: string) {
+  return useQuery({
+    queryKey: ['finance', 'etats', 'caisse', date],
+    queryFn: () => apiFetch<CaisseResponse>(`/finance/etats/caisse?date=${encodeURIComponent(date)}`),
+    placeholderData: keepPreviousData,
+    retry: false,
   });
 }
